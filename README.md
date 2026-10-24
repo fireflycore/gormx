@@ -138,7 +138,9 @@ gormx 已全量集成 OpenTelemetry，无需手动配置插件，只需确保你
 
 **注意**：
 - 必须使用 `db.WithContext(ctx)` 执行 SQL，否则无法提取 TraceID 和 UserID。
-- UserID/TenantID 等字段会自动从 gRPC metadata 中提取（如果存在）。
+- 身份只来自显式注入的 `WithLogIdentityReader`，不读取 gRPC metadata 或 token；未接入时身份为空。
+- reader 返回 `logger.LogIdentity`，只包含原有五项身份 `UserId / AppId / TenantId / ServiceAppId / ServiceInstanceId`，由消费方适配框架 `service.TrustedLogIdentity(ctx)`；ORM 不依赖 go-micro 或 LHDHT，不复制完整请求上下文。
+- 默认 SQL 绑定参数不展开，数据库错误保留原有诊断文本；身份视图没有 session 或凭证。不承诺自动脱敏 SQL 字面量或驱动错误文本，调用方不能将敏感值拼接到其中。
 
 ### 2. Traces (链路追踪)
 
