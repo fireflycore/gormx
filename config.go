@@ -60,8 +60,8 @@ type Config struct {
 	autoMigrate bool `json:"-"`
 	// loggerConsole 控制是否输出到控制台。
 	loggerConsole bool `json:"-"`
-	// userContextFields 为用户上下文字段，用于记录用户信息。
-	userContextFields *logger.UserContextFields `json:"-"`
+	// identityReader 由框架接入层注入，仅提供可信日志身份；未配置时不推断身份。
+	identityReader logger.LogIdentityReader
 }
 
 // WithLoggerConsole 设置是否将 SQL 日志输出到控制台。
@@ -79,7 +79,8 @@ func (c *Config) WithAutoMigrate(state bool) {
 	c.autoMigrate = state
 }
 
-func (c *Config) WithUserContextFields(fields *logger.UserContextFields) {
-	fields.Normalize()
-	c.userContextFields = fields
+// WithLogIdentityReader 配置 SQL 日志的可信身份读取器，应在初始化数据库前装配。
+// 读取器负责将框架已验证的身份投影为五项字段，ORM 不解析原始 token 或 metadata。
+func (c *Config) WithLogIdentityReader(reader logger.LogIdentityReader) {
+	c.identityReader = reader
 }
