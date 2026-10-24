@@ -15,13 +15,8 @@ func NewLogger(c *Config) loger.Interface {
 		return loger.Discard
 	}
 
-	// 初始化 UserContextFields。
-	if c.userContextFields == nil {
-		c.userContextFields = &logger.UserContextFields{}
-		c.userContextFields.Normalize()
-	}
-
-	// internal.New 返回一个实现 loger.Interface 的自定义 logger。
+	// 自定义 logger 同时支持控制台与 OTel 输出；身份读取器只使用显式注入值。
+	// 不在 ORM 内装配框架上下文读取逻辑，未提供读取器时保持身份字段为空。
 	return logger.NewLogger(logger.Config{
 		// Config 复用 gorm 自带的 logger.Config。
 		Config: loger.Config{
@@ -38,5 +33,5 @@ func NewLogger(c *Config) loger.Interface {
 		Database: c.Database,
 		// DatabaseType 记录库类型，便于日志聚合。
 		DatabaseType: c.Type,
-	}, c.userContextFields)
+	}, c.identityReader)
 }
