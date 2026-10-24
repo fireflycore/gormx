@@ -13,7 +13,6 @@ import (
 	"go.opentelemetry.io/otel/log"
 	"go.opentelemetry.io/otel/log/global"
 	"go.opentelemetry.io/otel/trace"
-	"google.golang.org/grpc/metadata"
 	loger "gorm.io/gorm/logger"
 )
 
@@ -22,82 +21,77 @@ const (
 	ResultSuccess = "success"
 )
 
-// OperationLogger 表示操作日志。
+// OperationLogger 表示 SQL 操作日志，不复制完整请求上下文或身份凭证。
 type OperationLogger struct {
-	Database  string `json:"database"`
+	// Database 是当前连接使用的数据库名称。
+	Database string `json:"database"`
+	// Statement 是 GORM 回调提供的 SQL 文本；绑定参数不展开，但不清理已拼入的字面量。
 	Statement string `json:"statement"`
-	Result    string `json:"result"`
-	Path      string `json:"path"`
+	// Result 保留成功标记、慢 SQL 提示或数据库错误原文，不统一替换为固定错误字符串。
+	Result string `json:"result"`
+	// Path 是调用栈定位的代码文件与行号，不是 HTTP 或 gRPC 入口路径。
+	Path string `json:"path"`
 
+	// Duration 是 SQL 执行耗时，单位为微秒。
 	Duration uint64 `json:"duration"`
 
+	// Level 使用既有数值约定：1 为信息、2 为警告、3 为错误，0 表示其他级别。
 	Level uint32 `json:"level"`
-	Type  uint32 `json:"type"`
+	// Type 是数据库类型枚举，不是日志类型或请求主体类型。
+	Type uint32 `json:"type"`
 
-	TraceId  string `json:"trace_id"`
+	// TraceId 来自执行 SQL 时上下文中的有效 OTel span。
+	TraceId string `json:"trace_id"`
+	// ParentId 沿用既有日志字段名，实际记录当前 span ID，不解析其父 span。
 	ParentId string `json:"parent_id"`
 
-	UserId   string `json:"user_id"`
-	AppId    string `json:"app_id"`
+	// UserId 是可信读取器提供的用户标识，无用户身份时为空。
+	UserId string `json:"user_id"`
+	// AppId 是用户登录应用，不表示当前服务或上一跳服务。
+	AppId string `json:"app_id"`
+	// TenantId 是用户租户，不从请求头或服务主体推断。
 	TenantId string `json:"tenant_id"`
 
-	ServiceAppId      string `json:"service_app_id"`
+	// ServiceAppId 是框架接入层提供的本地服务应用标识。
+	ServiceAppId string `json:"service_app_id"`
+	// ServiceInstanceId 是框架接入层提供的本地服务实例标识。
 	ServiceInstanceId string `json:"service_instance_id"`
 }
 
-// UserContextFields 为用户上下文字段，用于记录用户信息。
-type UserContextFields struct {
-	UserId            string `json:"user_id"`
-	AppId             string `json:"app_id"`
-	TenantId          string `json:"tenant_id"`
-	OrgIds            string `json:"org_ids"`
-	RoleIds           string `json:"role_ids"`
-	ServiceAppId      string `json:"service_app_id"`
+// LogIdentity 是框架接入层提供的最小可信身份投影，不含 session、凭证或请求入口。
+// ORM 不负责验证身份，也不从原始 metadata 建立或补齐身份。
+type LogIdentity struct {
+	// UserId 是已验证的用户标识，没有用户上下文时为空。
+	UserId string `json:"user_id"`
+	// AppId 是用户登录应用，不是服务调用主体应用。
+	AppId string `json:"app_id"`
+	// TenantId 是用户上下文所属租户，不要求与服务主体租户一致。
+	TenantId string `json:"tenant_id"`
+	// ServiceAppId 来自当前服务的本地配置。
+	ServiceAppId string `json:"service_app_id"`
+	// ServiceInstanceId 来自当前服务实例的本地配置。
 	ServiceInstanceId string `json:"service_instance_id"`
 }
 
-// Normalize 为用户上下文字段设置默认值。
-func (u *UserContextFields) Normalize() {
-	if u.UserId == "" {
-		u.UserId = "user-id"
-	}
-	if u.OrgIds == "" {
-		u.OrgIds = "org-ids"
-	}
-	if u.RoleIds == "" {
-		u.RoleIds = "role-ids"
-	}
-
-	if u.AppId == "" {
-		u.AppId = "app-id"
-	}
-	if u.TenantId == "" {
-		u.TenantId = "tenant-id"
-	}
-
-	if u.ServiceAppId == "" {
-		u.ServiceAppId = "service-app-id"
-	}
-	if u.ServiceInstanceId == "" {
-		u.ServiceInstanceId = "service-instance-id"
-	}
-}
+// LogIdentityReader 从 SQL 执行上下文读取框架已验证的身份，由消费方显式适配。
+// 未提供读取器时身份保持为空，不回退到原始 token、请求头或 metadata。
+type LogIdentityReader func(context.Context) LogIdentity
 
 // Config 为自定义 gorm logger 的配置
 type Config struct {
 	// Config 复用 gorm 内置 logger.Config（包含 SlowThreshold/LogLevel/Colorful 等）
 	loger.Config
 
-	// 控制台是否输出日志
+	// Console 只控制控制台输出，不关闭符合日志级别的 OTel SQL 日志。
 	Console bool
-	// 数据库
+	// Database 是 SQL 日志使用的数据库名称。
 	Database string
-	// 数据库类型
+	// DatabaseType 是与连接配置一致的数据库类型枚举。
 	DatabaseType uint32
 }
 
-// NewLogger 构造一个 gorm logger，实现控制台输出与自定义回调输出
-func NewLogger(config Config, userContextFields *UserContextFields) loger.Interface {
+// NewLogger 构造 GORM 日志实现，支持控制台与 OTel 输出，并保留显式注入的身份读取器。
+func NewLogger(config Config, identityReader LogIdentityReader) loger.Interface {
 	// 定义各级别日志输出模板（可选彩色）
 	var (
 		infoStr      = "[%s] [info] [Database:%s]\n%s\n%s"
@@ -110,16 +104,16 @@ func NewLogger(config Config, userContextFields *UserContextFields) loger.Interf
 
 	// 若开启彩色输出，则替换模板为 gorm logger 预置的 ANSI 颜色字符串
 	if config.Colorful {
-		// date, level, db, file, msg
+		// 普通日志模板依次填入时间、数据库、调用位置与消息，级别文本已写入模板。
 		infoStr = loger.BlueBold + "[%s] " + loger.BlueBold + "[info] " + loger.BlueBold + "[Database:%s]\n" + loger.Green + "%s\n" + loger.Reset + "%s"
 		warnStr = loger.YellowBold + "[%s] " + loger.YellowBold + "[warn] " + loger.BlueBold + "[Database:%s]\n" + loger.Green + "%s\n" + loger.Yellow + "%s\n" + loger.Reset
 		errStr = loger.RedBold + "[%s] " + loger.RedBold + "[error] " + loger.BlueBold + "[Database:%s]\n" + loger.Green + "%s\n" + loger.Red + "%s\n" + loger.Reset
 
-		// date, level, db, rows, timer, file, sql
+		// SQL 模板依次填入时间、数据库、行数、毫秒耗时、调用位置与 SQL。
 		traceStr = loger.BlueBold + "[%s] " + loger.BlueBold + "[info] " + loger.BlueBold + "[Database:%s] " + loger.YellowBold + "[Rows:%v]" + loger.Yellow + " [Duration:%.3fms]" + loger.Green + " [Path:%s]\n" + loger.Reset + "%s"
-		// date, level, db, rows, timer, file, slowLog, sql
+		// 慢 SQL 模板在 SQL 前增加慢查询阈值提示。
 		traceWarnStr = loger.YellowBold + "[%s] " + loger.YellowBold + "[warn] " + loger.BlueBold + "[Database:%s] " + loger.YellowBold + "[Rows:%v]" + loger.Yellow + " [Duration:%.3fms]" + loger.Green + " [Path:%s]\n" + loger.Yellow + "%s\n" + loger.Reset + "%s"
-		// date, level, db, rows, timer, file, err, sql
+		// 错误模板在 SQL 前保留数据库原始错误，避免丢失诊断信息。
 		traceErrStr = loger.RedBold + "[%s] " + loger.RedBold + "[error] " + loger.BlueBold + "[Database:%s] " + loger.YellowBold + "[Rows:%v]" + loger.Yellow + " [Duration:%.3fms]" + loger.Green + " [Path:%s]\n" + loger.Red + "%s\n" + loger.Reset + "%s"
 	}
 
@@ -140,8 +134,8 @@ func NewLogger(config Config, userContextFields *UserContextFields) loger.Interf
 		database: config.Database,
 		// databaseType 记录库类型便于聚合检索
 		databaseType: config.DatabaseType,
-		// userContextFields 记录用户上下文字段便于聚合检索
-		userContextFields: userContextFields,
+		// identityReader 只保存接入层提供的回调，不在构造时读取请求身份。
+		identityReader: identityReader,
 	}
 }
 
@@ -159,8 +153,8 @@ type logger struct {
 	databaseType uint32
 	// console 控制台输出开关
 	console bool
-	// 用户上下文字段
-	userContextFields *UserContextFields
+	// identityReader 从每次 SQL 的上下文读取五项可信身份，避免跨请求缓存身份。
+	identityReader LogIdentityReader
 }
 
 // LogMode 设置日志级别，返回一个新的 logger（符合 gorm 约定）
@@ -171,6 +165,12 @@ func (l *logger) LogMode(level loger.LogLevel) loger.Interface {
 	newLogger.LogLevel = level
 	// 返回新实例
 	return &newLogger
+}
+
+// ParamsFilter 保留 SQL 占位符，不将绑定参数展开到日志，避免带出 token、session 等敏感值。
+// 此处不改写 SQL 字面量或驱动错误文本，调用方仍不能将敏感值直接拼入其中。
+func (l *logger) ParamsFilter(_ context.Context, sql string, _ ...interface{}) (string, []interface{}) {
+	return sql, nil
 }
 
 // Info 输出 info 日志（受 LogLevel 与 console 开关控制）
@@ -236,10 +236,10 @@ func (l *logger) Trace(ctx context.Context, begin time.Time, fc func() (string, 
 			if rows != -1 {
 				rowsStr = fmt.Sprintf("%v", rows)
 			}
-			// traceErrStr expects: date, db, rows, timer, file, err, sql
+			// 错误模板保留原始错误文本，便于定位约束冲突、缺失字段等数据库问题。
 			fmt.Printf(l.traceErrStr+"\n", date, l.database, rowsStr, timer, file, err, sql)
 		}
-		// 结构化回调输出
+		// OTel 结构化日志同样保留错误诊断，不以固定的 error 字符串替换。
 		l.handleLog(ctx, loger.Error, file, sql, err.Error(), elapsed)
 
 	case elapsed > l.SlowThreshold && l.SlowThreshold != 0 && l.LogLevel >= loger.Warn:
@@ -259,10 +259,10 @@ func (l *logger) Trace(ctx context.Context, begin time.Time, fc func() (string, 
 			if rows != -1 {
 				rowsStr = fmt.Sprintf("%v", rows)
 			}
-			// traceWarnStr expects: date, db, rows, timer, file, slowLog, sql
+			// 慢查询日志分别输出阈值提示与 SQL，耗时按毫秒展示。
 			fmt.Printf(l.traceWarnStr+"\n", date, l.database, rowsStr, timer, file, slowLog, sql)
 		}
-		// 结构化回调输出
+		// OTel 日志的结果字段记录慢查询阈值提示。
 		l.handleLog(ctx, loger.Warn, file, sql, slowLog, elapsed)
 
 	case l.LogLevel == loger.Info:
@@ -280,15 +280,15 @@ func (l *logger) Trace(ctx context.Context, begin time.Time, fc func() (string, 
 			if rows != -1 {
 				rowsStr = fmt.Sprintf("%v", rows)
 			}
-			// traceStr expects: date, db, rows, timer, file, sql
+			// 成功日志输出行数、毫秒耗时、调用位置与 SQL。
 			fmt.Printf(l.traceStr+"\n", date, l.database, rowsStr, timer, file, sql)
 		}
-		// 结构化回调输出（成功分支）
+		// OTel 日志使用固定成功标记，不扩展请求或身份字段。
 		l.handleLog(ctx, loger.Info, file, sql, ResultSuccess, elapsed)
 	}
 }
 
-// handleLog 将日志以 JSON 形式写入回调（若提供）
+// handleLog 组装 SQL 操作日志，从活动 span 和显式读取器分别提取追踪信息与可信身份。
 func (l *logger) handleLog(ctx context.Context, level loger.LogLevel, path, smt, result string, elapsed time.Duration) {
 	// log 为结构化日志内容，字段名保持相对稳定便于下游解析
 	logData := &OperationLogger{
@@ -303,35 +303,28 @@ func (l *logger) handleLog(ctx context.Context, level loger.LogLevel, path, smt,
 		Type:  l.databaseType,
 	}
 
-	// 从 OTel span context 中提取链路字段（优先）
+	// 从当前 SQL 执行上下文提取链路信息，不解析原始追踪头或使用入站快照。
 	spanCtx := trace.SpanFromContext(ctx).SpanContext()
 	if spanCtx.IsValid() {
 		logData.TraceId = spanCtx.TraceID().String()
 		logData.ParentId = spanCtx.SpanID().String()
 	}
 
-	// 从 gRPC metadata 中提取链路字段（存在则写入结构化日志，作为兼容兜底）
-	md, _ := metadata.FromIncomingContext(ctx)
-	if gd := md.Get(l.userContextFields.UserId); len(gd) != 0 {
-		logData.UserId = gd[0]
-	}
-	if gd := md.Get(l.userContextFields.AppId); len(gd) != 0 {
-		logData.AppId = gd[0]
-	}
-	if gd := md.Get(l.userContextFields.TenantId); len(gd) != 0 {
-		logData.TenantId = gd[0]
-	}
-
-	if gd := md.Get(l.userContextFields.ServiceAppId); len(gd) != 0 {
-		logData.ServiceAppId = gd[0]
-	}
-	if gd := md.Get(l.userContextFields.ServiceInstanceId); len(gd) != 0 {
-		logData.ServiceInstanceId = gd[0]
+	// 未接入读取器时保留空身份；即使存在明文身份头也不能据此补值。
+	if l.identityReader != nil {
+		i := l.identityReader(ctx)
+		// 只投影原有五项身份，不附加 API 入口、Invoke 信息或身份集合。
+		logData.UserId = i.UserId
+		logData.AppId = i.AppId
+		logData.TenantId = i.TenantId
+		logData.ServiceAppId = i.ServiceAppId
+		logData.ServiceInstanceId = i.ServiceInstanceId
 	}
 
 	l.emitOTelOperationLog(ctx, level, logData)
 }
 
+// emitOTelOperationLog 将操作日志写入全局 OTel 日志管线，并沿用当前上下文的链路关联。
 func (l *logger) emitOTelOperationLog(ctx context.Context, level loger.LogLevel, logData *OperationLogger) {
 	if logData == nil {
 		return
@@ -344,12 +337,14 @@ func (l *logger) emitOTelOperationLog(ctx context.Context, level loger.LogLevel,
 	record.SetSeverity(convertOTelSeverity(level))
 	record.SetSeverityText(convertOTelSeverityText(level))
 
+	// 日志正文使用结构化 JSON；序列化失败时仅保留 SQL 文本。
 	if b, err := json.Marshal(logData); err == nil {
 		record.SetBody(log.StringValue(string(b)))
 	} else {
 		record.SetBody(log.StringValue(logData.Statement))
 	}
 
+	// 常用检索字段同时写入 OTel attributes，身份属性只在有值时添加。
 	record.AddAttributes(
 		log.String("log_type", "operation"),
 		log.String("database", logData.Database),
@@ -372,6 +367,7 @@ func (l *logger) emitOTelOperationLog(ctx context.Context, level loger.LogLevel,
 	otelLogger.Emit(ctx, record)
 }
 
+// convertOTelSeverity 将 GORM 日志级别映射为 OTel 严重程度。
 func convertOTelSeverity(level loger.LogLevel) log.Severity {
 	switch level {
 	case loger.Error:
@@ -385,6 +381,7 @@ func convertOTelSeverity(level loger.LogLevel) log.Severity {
 	}
 }
 
+// convertOTelSeverityText 提供与 OTel 严重程度对应的可读文本。
 func convertOTelSeverityText(level loger.LogLevel) string {
 	switch level {
 	case loger.Error:
@@ -398,6 +395,7 @@ func convertOTelSeverityText(level loger.LogLevel) string {
 	}
 }
 
+// fileWithLineNum 在有限栈深度内寻找调用位置，排除 GORM 内部帧并保留测试帧。
 func fileWithLineNum() string {
 	for i := 2; i < 15; i++ {
 		_, file, line, ok := runtime.Caller(i)
@@ -408,6 +406,7 @@ func fileWithLineNum() string {
 	return ""
 }
 
+// levelConvertValue 保持既有操作日志的数值级别，不直接使用 GORM 或 OTel 枚举值。
 func levelConvertValue(level loger.LogLevel) uint32 {
 	switch level {
 	case loger.Info:
