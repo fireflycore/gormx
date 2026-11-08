@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/log"
 	"go.opentelemetry.io/otel/log/global"
 	"go.opentelemetry.io/otel/trace"
@@ -339,29 +340,29 @@ func (l *logger) emitOTelOperationLog(ctx context.Context, level loger.LogLevel,
 
 	// 日志正文使用结构化 JSON；序列化失败时仅保留 SQL 文本。
 	if b, err := json.Marshal(logData); err == nil {
-		record.SetBody(log.StringValue(string(b)))
+		record.SetBody(attribute.StringValue(string(b)))
 	} else {
-		record.SetBody(log.StringValue(logData.Statement))
+		record.SetBody(attribute.StringValue(logData.Statement))
 	}
 
 	// 常用检索字段同时写入 OTel attributes，身份属性只在有值时添加。
 	record.AddAttributes(
-		log.String("log_type", "operation"),
-		log.String("database", logData.Database),
-		log.String("statement", logData.Statement),
-		log.String("result", logData.Result),
-		log.String("path", logData.Path),
-		log.Int64("duration", int64(logData.Duration)),
-		log.Int64("db_type", int64(logData.Type)),
+		attribute.String("log_type", "operation"),
+		attribute.String("database", logData.Database),
+		attribute.String("statement", logData.Statement),
+		attribute.String("result", logData.Result),
+		attribute.String("path", logData.Path),
+		attribute.Int64("duration", int64(logData.Duration)),
+		attribute.Int64("db_type", int64(logData.Type)),
 	)
 	if logData.UserId != "" {
-		record.AddAttributes(log.String("user_id", logData.UserId))
+		record.AddAttributes(attribute.String("user_id", logData.UserId))
 	}
 	if logData.AppId != "" {
-		record.AddAttributes(log.String("app_id", logData.AppId))
+		record.AddAttributes(attribute.String("app_id", logData.AppId))
 	}
 	if logData.TenantId != "" {
-		record.AddAttributes(log.String("tenant_id", logData.TenantId))
+		record.AddAttributes(attribute.String("tenant_id", logData.TenantId))
 	}
 
 	otelLogger.Emit(ctx, record)
