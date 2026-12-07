@@ -5,6 +5,7 @@
 - **全量可观测性集成**（OpenTelemetry Logs + Traces）
 - 常用模型基类（自增主键、UUIDv7 主键、软删除）
 - 常用 scope（分页）
+- [本地事务与 AfterCommit](tx/README.md)：DB 身份绑定、rollback-only 嵌套与事务 Context 生命周期
 
 ## 安装
 
