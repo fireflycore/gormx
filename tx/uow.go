@@ -34,6 +34,8 @@ func (id dbIdentity) equal(other dbIdentity) bool {
 type unitOfWork struct {
 	id   dbIdentity
 	opts *sql.TxOptions
+	// parent 仅用于受控保存点，保证子 Context 不能越过父事务生命周期。
+	parent *unitOfWork
 
 	mu           sync.Mutex
 	tx           *gorm.DB
@@ -70,6 +72,9 @@ func (u *unitOfWork) resolveTx(expected dbIdentity) (*gorm.DB, error) {
 	if !u.id.equal(expected) {
 		return nil, ErrDBMismatch
 	}
+	if u.parent != nil && !u.parent.isActiveFor(expected) {
+		return nil, ErrTxExpired
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if !u.active || u.tx == nil {
@@ -82,6 +87,9 @@ func (u *unitOfWork) resolveTx(expected dbIdentity) (*gorm.DB, error) {
 func (u *unitOfWork) validateNested(expected dbIdentity, opts *sql.TxOptions) error {
 	if !u.id.equal(expected) {
 		return ErrDBMismatch
+	}
+	if u.parent != nil && !u.parent.isActiveFor(expected) {
+		return ErrTxExpired
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -104,6 +112,9 @@ func (u *unitOfWork) isActiveFor(expected dbIdentity) bool {
 	if !u.id.equal(expected) {
 		return false
 	}
+	if u.parent != nil && !u.parent.isActiveFor(expected) {
+		return false
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.active && u.tx != nil
@@ -113,6 +124,9 @@ func (u *unitOfWork) isActiveFor(expected dbIdentity) bool {
 func (u *unitOfWork) markRollbackOnly(expected dbIdentity, reason error) error {
 	if !u.id.equal(expected) {
 		return ErrDBMismatch
+	}
+	if u.parent != nil && !u.parent.isActiveFor(expected) {
+		return ErrTxExpired
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -128,15 +142,22 @@ func (u *unitOfWork) markRollbackOnly(expected dbIdentity, reason error) error {
 
 // addAfterCommit 在事务仍活跃且 DB 身份匹配时注册提交后钩子。
 func (u *unitOfWork) addAfterCommit(expected dbIdentity, fn func(context.Context)) error {
+	return u.addAfterCommitHooks(expected, []func(context.Context){fn})
+}
+
+func (u *unitOfWork) addAfterCommitHooks(expected dbIdentity, hooks []func(context.Context)) error {
 	if !u.id.equal(expected) {
 		return ErrDBMismatch
+	}
+	if u.parent != nil && !u.parent.isActiveFor(expected) {
+		return ErrTxExpired
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if !u.active || u.tx == nil {
 		return ErrTxExpired
 	}
-	u.hooks = append(u.hooks, fn)
+	u.hooks = append(u.hooks, hooks...)
 	return nil
 }
 

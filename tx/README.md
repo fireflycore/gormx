@@ -33,6 +33,7 @@ return manager.InTx(ctx, func(txCtx context.Context) error {
 
 - `DB(ctx)` 在无事务时返回根连接；遇到跨库或已过期的事务 Context 则报错。必须在事务内写入的路径使用 `TxDB(ctx)`，缺少事务也会报错。
 - 同库嵌套复用一个物理事务。内层返回错误、发生 panic，或申请冲突的 `sql.TxOptions`，都会使事务变成 rollback-only；即使外层吞错，最终仍回滚。
+- 需要回滚局部业务后继续写入失败结果时，使用具体 `Manager.InSavepoint(txCtx, fn)` 建立受控子作用域（`v1.0.7` 新增）。数据库须支持 SQL 保存点；`fn` 内统一使用传入的子 Context。子作用域的业务写、嵌套 `InTx` rollback-only 和提交回调一起回滚，成功时只把回调合并到父作用域，根事务提交后才执行。父事务已有的 rollback-only 保留；保存点操作失败或 panic 仍阻止父事务提交。同一物理事务上的保存点和其他操作须串行执行。
 - 跨库访问直接拒绝，不开启第二个本地事务，也不回退默认连接。标准连接池按底层 `*sql.DB` 识别；无法暴露连接池的自定义适配器使用 Manager 独立身份，需复用同一个 Manager。
 - 回调结束即废止事务 Context，提交、回滚及 panic 后均不能复用。事务内启动的工作必须在回调返回前结束，不向后台任务传递事务 Context 或事务句柄。
 - `AfterCommit` 只在最外层提交成功后按注册顺序同步执行。回调和 panic 上报器的 panic 被隔离，后续钩子继续执行；数据库已提交的结果不会因此变成失败。
