@@ -59,7 +59,7 @@ func newUnitOfWork(id dbIdentity, tx *gorm.DB, opts *sql.TxOptions) *unitOfWork 
 	}
 }
 
-func uowFromContext(ctx context.Context) *unitOfWork {
+func unitOfWorkFromContext(ctx context.Context) *unitOfWork {
 	if ctx == nil {
 		return nil
 	}

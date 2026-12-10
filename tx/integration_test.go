@@ -6,22 +6,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
-	"os"
-	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/fireflycore/go-utils/tlsx"
 	"github.com/fireflycore/gormx"
+	"github.com/fireflycore/gormx/internal/testutil/testconfig"
 	"github.com/fireflycore/gormx/tx"
-	"github.com/jackc/pgx/v5"
 	"gorm.io/gorm"
 )
 
-type remotePGEnv struct {
+type postgresTestEnv struct {
 	primary   *gormx.PostgresConfig
 	secondary *gormx.PostgresConfig
 }
@@ -31,147 +27,37 @@ type txTestRecord struct {
 	Name string `gorm:"type:text;not null"`
 }
 
-func loadRemotePGEnv(t *testing.T) remotePGEnv {
-	t.Helper()
-
-	var missing []string
-
-	caCert := strings.TrimSpace(os.Getenv("FIREFLY_IT_PG_CA_CERT"))
-	clientCert := strings.TrimSpace(os.Getenv("FIREFLY_IT_PG_CLIENT_CERT"))
-	clientKey := strings.TrimSpace(os.Getenv("FIREFLY_IT_PG_CLIENT_KEY"))
-	if certDir := strings.TrimSpace(os.Getenv("FIREFLY_IT_PG_CERT_DIR")); certDir != "" {
-		if caCert == "" {
-			caCert = filepath.Join(certDir, "ca.pem")
-		}
-		if clientCert == "" {
-			clientCert = filepath.Join(certDir, "client.pem")
-		}
-		if clientKey == "" {
-			clientKey = filepath.Join(certDir, "client-key.pem")
-		}
-	}
-
-	checkFile := func(envName, path string) {
-		if path == "" {
-			missing = append(missing, envName+" (or FIREFLY_IT_PG_CERT_DIR)")
-			return
-		}
-		info, err := os.Stat(path)
-		if err != nil || info.IsDir() {
-			missing = append(missing, fmt.Sprintf("%s=%q not readable file", envName, path))
-		}
-	}
-	checkFile("FIREFLY_IT_PG_CA_CERT", caCert)
-	checkFile("FIREFLY_IT_PG_CLIENT_CERT", clientCert)
-	checkFile("FIREFLY_IT_PG_CLIENT_KEY", clientKey)
-
-	tlsCfg := &tlsx.TLS{
-		CaCert:        caCert,
-		ClientCert:    clientCert,
-		ClientCertKey: clientKey,
-	}
-
-	primaryDSN := strings.TrimSpace(os.Getenv("FIREFLY_IT_PG_DSN"))
-	secondaryDSN := strings.TrimSpace(os.Getenv("FIREFLY_IT_PG_SECONDARY_DSN"))
-
-	var primaryCfg, secondaryCfg *gormx.PostgresConfig
-	if primaryDSN != "" || secondaryDSN != "" {
-		if primaryDSN == "" {
-			missing = append(missing, "FIREFLY_IT_PG_DSN")
-		} else {
-			cfg, err := postgresConfigFromDSN(primaryDSN, tlsCfg)
-			if err != nil {
-				missing = append(missing, "FIREFLY_IT_PG_DSN invalid: "+err.Error())
-			} else {
-				primaryCfg = cfg
-			}
-		}
-		if secondaryDSN == "" {
-			missing = append(missing, "FIREFLY_IT_PG_SECONDARY_DSN")
-		} else {
-			cfg, err := postgresConfigFromDSN(secondaryDSN, tlsCfg)
-			if err != nil {
-				missing = append(missing, "FIREFLY_IT_PG_SECONDARY_DSN invalid: "+err.Error())
-			} else {
-				secondaryCfg = cfg
-			}
-		}
-	} else {
-		addr := strings.TrimSpace(os.Getenv("FIREFLY_IT_PG_ADDR"))
-		user := strings.TrimSpace(os.Getenv("FIREFLY_IT_PG_USER"))
-		pass := os.Getenv("FIREFLY_IT_PG_PASSWORD")
-		primaryDB := strings.TrimSpace(os.Getenv("FIREFLY_IT_PG_DB"))
-		secondaryDB := strings.TrimSpace(os.Getenv("FIREFLY_IT_PG_SECONDARY_DB"))
-
-		if addr == "" {
-			missing = append(missing, "FIREFLY_IT_PG_ADDR (or FIREFLY_IT_PG_DSN)")
-		}
-		if user == "" {
-			missing = append(missing, "FIREFLY_IT_PG_USER (or FIREFLY_IT_PG_DSN)")
-		}
-		if pass == "" {
-			missing = append(missing, "FIREFLY_IT_PG_PASSWORD (or FIREFLY_IT_PG_DSN)")
-		}
-		if primaryDB == "" {
-			missing = append(missing, "FIREFLY_IT_PG_DB (or FIREFLY_IT_PG_DSN)")
-		}
-		if secondaryDB == "" {
-			missing = append(missing, "FIREFLY_IT_PG_SECONDARY_DB (or FIREFLY_IT_PG_SECONDARY_DSN)")
-		}
-		if len(missing) == 0 {
-			primaryCfg = buildPostgresConfig(addr, primaryDB, user, pass, tlsCfg)
-			secondaryCfg = buildPostgresConfig(addr, secondaryDB, user, pass, tlsCfg)
-		}
-	}
-
-	if len(missing) > 0 {
-		t.Fatalf("missing remote PostgreSQL integration test configuration (refusing to fallback or skip): %s", strings.Join(missing, "; "))
-	}
-
-	if primaryCfg.Address == secondaryCfg.Address && primaryCfg.Database == secondaryCfg.Database {
-		t.Fatalf("primary and secondary databases must be distinct for cross-DB misuse test: %s/%s", primaryCfg.Address, primaryCfg.Database)
-	}
-
-	return remotePGEnv{
-		primary:   primaryCfg,
-		secondary: secondaryCfg,
-	}
+type postgresTestConfig struct {
+	Address           string    `json:"address"`
+	Database          string    `json:"database"`
+	SecondaryDatabase string    `json:"secondary_database"`
+	Username          string    `json:"username"`
+	Password          string    `json:"password"`
+	TLS               *tlsx.TLS `json:"tls"`
 }
 
-func postgresConfigFromDSN(raw string, tlsCfg *tlsx.TLS) (*gormx.PostgresConfig, error) {
-	// 同时支持 postgres:// URL 与 key=value DSN。
-	if strings.HasPrefix(raw, "postgres://") || strings.HasPrefix(raw, "postgresql://") {
-		u, err := url.Parse(raw)
-		if err != nil {
-			return nil, err
-		}
-		host := u.Hostname()
-		port := u.Port()
-		if port == "" {
-			port = "5432"
-		}
-		dbName := strings.TrimPrefix(u.Path, "/")
-		user := ""
-		pass := ""
-		if u.User != nil {
-			user = u.User.Username()
-			pass, _ = u.User.Password()
-		}
-		if host == "" || dbName == "" || user == "" {
-			return nil, errors.New("host, dbname, and user are required")
-		}
-		return buildPostgresConfig(host+":"+port, dbName, user, pass, tlsCfg), nil
+func loadPostgresTestConfig(t *testing.T) postgresTestEnv {
+	t.Helper()
+	var settings struct {
+		Postgres *postgresTestConfig `json:"postgres"`
 	}
-
-	parsed, err := pgx.ParseConfig(raw)
-	if err != nil {
-		return nil, err
+	directory := testconfig.Load(t, &settings)
+	cfg := settings.Postgres
+	if cfg == nil || cfg.Address == "" || cfg.Database == "" || cfg.SecondaryDatabase == "" || cfg.Username == "" || cfg.Password == "" {
+		t.Skip("PostgreSQL test requires postgres connection settings and two databases in test configuration; see test.md")
 	}
-	if parsed.Host == "" || parsed.Database == "" || parsed.User == "" {
-		return nil, errors.New("host, dbname, and user are required")
+	if cfg.Database == cfg.SecondaryDatabase {
+		t.Fatal("PostgreSQL test databases must be distinct")
 	}
-	addr := fmt.Sprintf("%s:%d", parsed.Host, parsed.Port)
-	return buildPostgresConfig(addr, parsed.Database, parsed.User, parsed.Password, tlsCfg), nil
+	if cfg.TLS != nil {
+		cfg.TLS.CaCert = testconfig.File(t, directory, "postgres.tls.ca_cert", cfg.TLS.CaCert)
+		cfg.TLS.ClientCert = testconfig.File(t, directory, "postgres.tls.client_cert", cfg.TLS.ClientCert)
+		cfg.TLS.ClientCertKey = testconfig.File(t, directory, "postgres.tls.client_cert_key", cfg.TLS.ClientCertKey)
+	}
+	return postgresTestEnv{
+		primary:   buildPostgresConfig(cfg.Address, cfg.Database, cfg.Username, cfg.Password, cfg.TLS),
+		secondary: buildPostgresConfig(cfg.Address, cfg.SecondaryDatabase, cfg.Username, cfg.Password, cfg.TLS),
+	}
 }
 
 func buildPostgresConfig(addr, dbName, user, password string, tlsCfg *tlsx.TLS) *gormx.PostgresConfig {
@@ -191,11 +77,11 @@ func buildPostgresConfig(addr, dbName, user, password string, tlsCfg *tlsx.TLS) 
 	}
 }
 
-func openRemotePG(t *testing.T, cfg *gormx.PostgresConfig) *gorm.DB {
+func openTestPostgres(t *testing.T, cfg *gormx.PostgresConfig) *gorm.DB {
 	t.Helper()
 	pg, err := gormx.NewPostgres(cfg)
 	if err != nil {
-		t.Fatalf("connect remote postgres %s/%s: %v", cfg.Address, cfg.Database, err)
+		t.Fatalf("connect test postgres %s/%s: %v", cfg.Address, cfg.Database, err)
 	}
 	sqlDB, err := pg.DB.DB()
 	if err != nil {
@@ -206,7 +92,7 @@ func openRemotePG(t *testing.T, cfg *gormx.PostgresConfig) *gorm.DB {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := sqlDB.PingContext(ctx); err != nil {
-		t.Fatalf("ping remote postgres %s/%s: %v", cfg.Address, cfg.Database, err)
+		t.Fatalf("ping test postgres %s/%s: %v", cfg.Address, cfg.Database, err)
 	}
 	return pg.DB
 }
@@ -234,9 +120,9 @@ func countRows(t *testing.T, db *gorm.DB, tableName string) int64 {
 }
 
 func TestRemotePostgreSQLTxInvariants(t *testing.T) {
-	env := loadRemotePGEnv(t)
-	dbA := openRemotePG(t, env.primary)
-	dbB := openRemotePG(t, env.secondary)
+	env := loadPostgresTestConfig(t)
+	dbA := openTestPostgres(t, env.primary)
+	dbB := openTestPostgres(t, env.secondary)
 
 	// 1. 基础连通与 PostgreSQL 18 + uuidv7() 核对。
 	var pgVersion, generatedUUID string
@@ -547,6 +433,72 @@ func TestRemotePostgreSQLTxInvariants(t *testing.T) {
 		}
 		if after := countRows(t, dbA, tableA); after != before+1 {
 			t.Fatalf("expected committed row persisted in PostgreSQL: before=%d after=%d", before, after)
+		}
+	})
+
+	t.Run("InSavePoint rolls back child writes and hooks while committing parent rejection record", func(t *testing.T) {
+		mgrA, err := tx.NewManager(dbA)
+		if err != nil {
+			t.Fatalf("new manager A: %v", err)
+		}
+
+		before := countRows(t, dbA, tableA)
+		childHookRan := false
+		parentHookRan := false
+		bizRejected := errors.New("deterministic rejection")
+
+		err = mgrA.InRootTx(context.Background(), func(root context.Context) error {
+			savePointErr := mgrA.InSavePoint(root, func(child context.Context) error {
+				childDB, err := mgrA.TxDB(child)
+				if err != nil {
+					return err
+				}
+				if err := childDB.Table(tableA).Create(&txTestRecord{Name: "savepoint-rolled-back"}).Error; err != nil {
+					return err
+				}
+				mgrA.AfterCommit(child, func(context.Context) { childHookRan = true })
+				return bizRejected
+			})
+			if !errors.Is(savePointErr, bizRejected) {
+				return fmt.Errorf("expected bizRejected from savepoint, got %v", savePointErr)
+			}
+			parentDB, err := mgrA.TxDB(root)
+			if err != nil {
+				return err
+			}
+			if err := parentDB.Table(tableA).Create(&txTestRecord{Name: "parent-rejection-committed"}).Error; err != nil {
+				return err
+			}
+			mgrA.AfterCommit(root, func(context.Context) { parentHookRan = true })
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("root tx with savepoint rejection failed: %v", err)
+		}
+		if childHookRan || !parentHookRan {
+			t.Fatalf("unexpected hook states: child=%v parent=%v", childHookRan, parentHookRan)
+		}
+		if after := countRows(t, dbA, tableA); after != before+1 {
+			t.Fatalf("expected only parent rejection row committed: before=%d after=%d", before, after)
+		}
+	})
+
+	t.Run("InRootTx rejects active external transaction", func(t *testing.T) {
+		mgrA, err := tx.NewManager(dbA)
+		if err != nil {
+			t.Fatalf("new manager A: %v", err)
+		}
+		err = mgrA.InTx(context.Background(), func(outer context.Context) error {
+			if err := mgrA.InRootTx(outer, func(context.Context) error {
+				t.Fatal("InRootTx must not run inside active outer tx")
+				return nil
+			}); !errors.Is(err, tx.ErrExternalTxActive) {
+				return fmt.Errorf("expected ErrExternalTxActive, got %v", err)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("outer tx failed: %v", err)
 		}
 	})
 }

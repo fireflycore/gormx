@@ -29,4 +29,15 @@ var (
 
 	// ErrTxOptionsConflict 表示嵌套事务传入了与最外层事务冲突的 sql.TxOptions。
 	ErrTxOptionsConflict = errors.New("gormx/tx: nested transaction options conflict with outer transaction")
+
+	// ErrExternalTxActive 表示入口要求建立独立根事务，但 context 中已存在活跃的外部事务。
+	ErrExternalTxActive = errors.New("gormx/tx: external active transaction is not allowed for root transaction entry")
+
+	// ErrCommitUncertain 表示根事务提交调用返回错误，事务在数据库侧可能已提交也可能未提交，结果未明。
+	ErrCommitUncertain = errors.New("gormx/tx: root transaction commit outcome is uncertain")
 )
+
+// IsCommitUncertain 判断错误是否来自根事务 Commit 阶段的结果未明。
+func IsCommitUncertain(err error) bool {
+	return errors.Is(err, ErrCommitUncertain)
+}

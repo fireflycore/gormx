@@ -9,7 +9,7 @@ import (
 	"github.com/fireflycore/gormx/tx"
 )
 
-func TestSavepointIsolatesHooksAndNestedRollbackOnly(t *testing.T) {
+func TestSavePointIsolatesHooksAndNestedRollbackOnly(t *testing.T) {
 	db, state := openStubGormDB(t)
 	mgr, err := tx.NewManager(db)
 	if err != nil {
@@ -20,7 +20,7 @@ func TestSavepointIsolatesHooksAndNestedRollbackOnly(t *testing.T) {
 	var expired context.Context
 	err = mgr.InTx(context.Background(), func(outer context.Context) error {
 		mgr.AfterCommit(outer, func(context.Context) { ran = append(ran, "outer-before") })
-		if err := mgr.InSavepoint(outer, func(child context.Context) error {
+		if err := mgr.InSavePoint(outer, func(child context.Context) error {
 			expired = child
 			mgr.AfterCommit(child, func(context.Context) { ran = append(ran, "discarded") })
 			// 既有嵌套业务方法失败，即使吞掉错误也必须回滚整个子作用域。
@@ -35,7 +35,7 @@ func TestSavepointIsolatesHooksAndNestedRollbackOnly(t *testing.T) {
 		if err := mgr.RegisterAfterCommit(expired, func(context.Context) {}); !errors.Is(err, tx.ErrTxExpired) {
 			t.Fatalf("expired child accepted hook: %v", err)
 		}
-		if err := mgr.InSavepoint(outer, func(child context.Context) error {
+		if err := mgr.InSavePoint(outer, func(child context.Context) error {
 			mgr.AfterCommit(child, func(context.Context) { ran = append(ran, "child-success") })
 			return mgr.InTx(child, func(inner context.Context) error {
 				mgr.AfterCommit(inner, func(context.Context) { ran = append(ran, "nested-success") })
@@ -61,7 +61,7 @@ func TestSavepointIsolatesHooksAndNestedRollbackOnly(t *testing.T) {
 	}
 }
 
-func TestSavepointNeverClearsParentRollbackOnly(t *testing.T) {
+func TestSavePointNeverClearsParentRollbackOnly(t *testing.T) {
 	db, _ := openStubGormDB(t)
 	mgr, _ := tx.NewManager(db)
 	reason := errors.New("parent failure")
@@ -70,8 +70,8 @@ func TestSavepointNeverClearsParentRollbackOnly(t *testing.T) {
 		if err := mgr.MarkRollbackOnly(outer, reason); err != nil {
 			return err
 		}
-		_ = mgr.InSavepoint(outer, func(context.Context) error { return errors.New("child failure") })
-		return mgr.InSavepoint(outer, func(child context.Context) error {
+		_ = mgr.InSavePoint(outer, func(context.Context) error { return errors.New("child failure") })
+		return mgr.InSavePoint(outer, func(child context.Context) error {
 			mgr.AfterCommit(child, func(context.Context) { hookRan = true })
 			return nil
 		})
@@ -81,13 +81,13 @@ func TestSavepointNeverClearsParentRollbackOnly(t *testing.T) {
 	}
 }
 
-func TestNestedSavepointDiscardsPromotedChildHooksOnRollback(t *testing.T) {
+func TestNestedSavePointDiscardsPromotedChildHooksOnRollback(t *testing.T) {
 	db, _ := openStubGormDB(t)
 	mgr, _ := tx.NewManager(db)
 	hookRan := false
 	err := mgr.InTx(context.Background(), func(outer context.Context) error {
-		_ = mgr.InSavepoint(outer, func(child context.Context) error {
-			if err := mgr.InSavepoint(child, func(grandchild context.Context) error {
+		_ = mgr.InSavePoint(outer, func(child context.Context) error {
+			if err := mgr.InSavePoint(child, func(grandchild context.Context) error {
 				mgr.AfterCommit(grandchild, func(context.Context) { hookRan = true })
 				return nil
 			}); err != nil {
@@ -102,7 +102,7 @@ func TestNestedSavepointDiscardsPromotedChildHooksOnRollback(t *testing.T) {
 	}
 }
 
-func TestSavepointInfrastructureErrorsAndPanicPreventParentCommit(t *testing.T) {
+func TestSavePointInfrastructureErrorsAndPanicPreventParentCommit(t *testing.T) {
 	for _, phase := range []string{"begin", "rollback", "release", "panic"} {
 		t.Run(phase, func(t *testing.T) {
 			db, state := openStubGormDB(t)
@@ -114,7 +114,7 @@ func TestSavepointInfrastructureErrorsAndPanicPreventParentCommit(t *testing.T) 
 				}
 				func() {
 					defer func() { _ = recover() }()
-					_ = mgr.InSavepoint(outer, func(context.Context) error {
+					_ = mgr.InSavePoint(outer, func(context.Context) error {
 						if phase == "panic" {
 							panic("crash")
 						}
@@ -137,26 +137,26 @@ func TestSavepointInfrastructureErrorsAndPanicPreventParentCommit(t *testing.T) 
 	}
 }
 
-func TestSavepointRejectsMissingForeignAndExpiredContexts(t *testing.T) {
+func TestSavePointRejectsMissingForeignAndExpiredContexts(t *testing.T) {
 	db, _ := openStubGormDB(t)
 	otherDB, _ := openStubGormDB(t)
 	mgr, _ := tx.NewManager(db)
 	other, _ := tx.NewManager(otherDB)
 	fn := func(context.Context) error { t.Fatal("invalid scope callback executed"); return nil }
-	if err := mgr.InSavepoint(context.Background(), fn); !errors.Is(err, tx.ErrNoActiveTx) {
+	if err := mgr.InSavePoint(context.Background(), fn); !errors.Is(err, tx.ErrNoActiveTx) {
 		t.Fatal(err)
 	}
 	var expired context.Context
 	if err := mgr.InTx(context.Background(), func(ctx context.Context) error {
 		expired = ctx
-		if err := other.InSavepoint(ctx, fn); !errors.Is(err, tx.ErrDBMismatch) {
+		if err := other.InSavePoint(ctx, fn); !errors.Is(err, tx.ErrDBMismatch) {
 			t.Fatal(err)
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := mgr.InSavepoint(expired, fn); !errors.Is(err, tx.ErrTxExpired) {
+	if err := mgr.InSavePoint(expired, fn); !errors.Is(err, tx.ErrTxExpired) {
 		t.Fatal(err)
 	}
 }

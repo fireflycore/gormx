@@ -213,8 +213,8 @@ func TestCommitAndAfterCommitOrder(t *testing.T) {
 	outerCtx, cancel := context.WithCancel(outerCtx)
 
 	err = mgr.InTx(outerCtx, func(txCtx context.Context) error {
-		if !mgr.InActiveTx(txCtx) {
-			t.Fatal("expected InActiveTx=true inside transaction")
+		if !mgr.IsActiveTx(txCtx) {
+			t.Fatal("expected IsActiveTx=true inside transaction")
 		}
 		txDB, err := mgr.TxDB(txCtx)
 		if err != nil {
@@ -487,7 +487,7 @@ func TestCrossDBMisuseRejected(t *testing.T) {
 
 	hookOnBExecuted := false
 	err = mgrA.InTx(context.Background(), func(txCtxA context.Context) error {
-		if mgrB.InActiveTx(txCtxA) {
+		if mgrB.IsActiveTx(txCtxA) {
 			t.Fatal("mgrB must not consider mgrA tx active")
 		}
 		if _, err := mgrB.DB(txCtxA); !errors.Is(err, tx.ErrDBMismatch) {
@@ -566,8 +566,8 @@ func TestExpiredTxContextRejected(t *testing.T) {
 
 	assertExpired := func(name string, expiredCtx context.Context) {
 		t.Helper()
-		if mgr.InActiveTx(expiredCtx) {
-			t.Fatalf("%s: InActiveTx must be false", name)
+		if mgr.IsActiveTx(expiredCtx) {
+			t.Fatalf("%s: IsActiveTx must be false", name)
 		}
 		if _, err := mgr.DB(expiredCtx); !errors.Is(err, tx.ErrTxExpired) {
 			t.Fatalf("%s: DB expected ErrTxExpired, got %v", name, err)
@@ -748,7 +748,7 @@ func TestOpaquePoolIdentitiesRejectCrossDBTransactions(t *testing.T) {
 	}
 
 	err = mgrA.InTx(context.Background(), func(ctx context.Context) error {
-		if mgrB.InActiveTx(ctx) {
+		if mgrB.IsActiveTx(ctx) {
 			t.Error("independent opaque pool must not share the active transaction")
 		}
 		if _, err := mgrB.DB(ctx); !errors.Is(err, tx.ErrDBMismatch) {
