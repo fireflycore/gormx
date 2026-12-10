@@ -1,0 +1,8 @@
+# 更新记录
+
+## v1.0.8
+
+- 增加独占物理事务的 `InRootTx` / `InRootTxWithOptions`，拒绝外部活跃事务、跨库句柄及过期事务上下文。
+- 用 `ErrCommitUncertain` 标记提交结果未明，保留原始错误，禁止提前执行提交后回调。
+- 统一 `SavePointManage`、`InSavePoint`、`IsActiveTx` 命名；未保留旧保存点和活跃事务方法别名。
+- 补充事务边界、保存点、退出回滚和真实 PostgreSQL 回归；测试配置与证书可放在库根目录的 `conf/` 或自选目录，方法见 `test.md`。
