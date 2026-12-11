@@ -6,6 +6,8 @@
 go test -race -count=1 ./...
 ```
 
+普通测试包含 SQL 日志级别、来源文件过滤、控制台与 OTel 输出一致性、慢 SQL 和错误保留；使用内存日志捕获与 GORM DryRun，不需要日志采集端或数据库。可用 `go test -trimpath -race ./logger` 验证裁剪构建路径后的匹配。
+
 ## PostgreSQL 集成测试
 
 1. 复制配置示例，填写自己的数据库地址、账号和两个不同的测试库名：

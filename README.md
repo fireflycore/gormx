@@ -104,6 +104,22 @@ func main() {
 - SkipDefaultTransaction：跳过 gorm 默认事务
 - PrepareStmt：启用预处理语句缓存
 - Logger：启用 SQL 日志（自动上报 OpenTelemetry Logs，配合 WithLoggerConsole 可同时输出到控制台）
+- LoggerLevel：SQL 日志级别，沿用 GORM 枚举：`1=Silent`、`2=Error`、`3=Warn`、`4=Info`；未配置或 `0` 保持 `Info`
+- LoggerIgnoreFiles：过滤指定来源文件的普通成功 SQL，统一作用于控制台和 OTel；错误和慢 SQL 继续保留
+
+保持 Info，仅过滤后台任务文件的配置示例：
+
+```json
+{
+  "logger": true,
+  "logger_level": 4,
+  "logger_ignore_files": ["internal/data/background.go"]
+}
+```
+
+过滤规则匹配 SQL 日志 `path` 对应的直接来源文件，不含行号；支持完整路径或按路径段匹配的后缀，兼容 Windows 路径分隔符。来源路径由编译时文件标识决定，不相对于运行工作目录解析；绝对路径须与该标识一致，`-trimpath` 构建推荐使用目录后缀规则。优先填写包含目录的路径，单独的文件名会匹配所有同名来源。不支持通配符和正则，不按整个调用栈过滤。GORM 核心及驱动帧会跳过。
+
+同一来源文件内所有普通成功 SQL 都会被过滤，不能按函数区分。若只希望过滤后台查询，应将其集中在独立文件。命中规则时不再格式化普通 SQL 日志或上报 OTel；SQL 执行、链路 span 和事务行为保持原有逻辑。清空列表即可恢复普通日志，配置在创建连接时生效，修改后需重新创建连接或重启服务。
 
 ### TLS
 
@@ -132,7 +148,7 @@ gormx 已全量集成 OpenTelemetry，无需手动配置插件，只需确保你
 
 ### 1. Logs (日志审计)
 
-开启 `Conf.Logger = true` 后，gormx 会自动通过 OTel Logs SDK 上报每条 SQL 执行记录（OperationLog）。
+开启 `Config.Logger = true` 后，gormx 按配置级别和来源文件过滤规则，通过 OTel Logs SDK 上报 SQL 执行记录。
 - **Log Type**: `operation`
 - **Fields**: `database`, `statement`, `result`, `duration`, `rows`, `trace_id`, `user_id`, `app_id`, `tenant_id` 等。
 - **Destination**: 通常发往 OTel Collector -> Loki。
