@@ -43,7 +43,7 @@ type OperationLogger struct {
 
 	// TraceId 来自执行 SQL 时上下文中的有效 OTel span。
 	TraceId string `json:"trace_id"`
-	// ParentId 沿用既有日志字段名，实际记录当前 span ID，不解析其父 span。
+	// ParentId 沿用既有日志字段名，实际记录当前 span Id，不解析其父 span。
 	ParentId string `json:"parent_id"`
 
 	// UserId 是可信读取器提供的用户标识，无用户身份时为空。

@@ -23,7 +23,7 @@ type postgresTestEnv struct {
 }
 
 type txTestRecord struct {
-	ID   string `gorm:"type:uuid;primaryKey;default:uuidv7()"`
+	Id   string `gorm:"type:uuid;primaryKey;default:uuidv7()"`
 	Name string `gorm:"type:text;not null"`
 }
 
