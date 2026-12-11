@@ -3,6 +3,7 @@ package gormx
 import (
 	"github.com/fireflycore/go-utils/tlsx"
 	"github.com/fireflycore/gormx/logger"
+	loger "gorm.io/gorm/logger"
 )
 
 // Config 为 gorm 初始化所需的配置项集合。
@@ -51,8 +52,15 @@ type Config struct {
 	PrepareStmt bool `json:"prepare_stmt"`
 
 	// 是否启用SQL日志（调试建议开启，生产环境建议关闭）
-	// Logger 为 true 时启用 gorm logger，并可通过 WithLoggerConsole 控制输出。
+	// Logger 控制 SQL 日志总开关，关闭时级别和来源过滤配置均不生效。
+	// 开启后按相同规则输出到 OTel；WithLoggerConsole 额外控制控制台输出。
 	Logger bool `json:"logger"`
+	// LoggerLevel 使用 GORM 枚举：1=Silent、2=Error、3=Warn、4=Info。
+	// 未配置或为 0 时保持 Info，不改变既有服务的普通 SQL 日志行为。
+	LoggerLevel loger.LogLevel `json:"logger_level,omitempty"`
+	// LoggerIgnoreFiles 按 SQL 直接调用文件过滤普通成功日志，同时作用于控制台和 OTel。
+	// 规则不含行号，支持完整路径或路径段后缀；不匹配整条调用栈，不影响慢 SQL 和错误。
+	LoggerIgnoreFiles []string `json:"logger_ignore_files,omitempty"`
 
 	// tables 为需要迁移的表结构，用于 AutoMigrate。
 	tables []interface{} `json:"-"`

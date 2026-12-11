@@ -89,6 +89,9 @@ type Config struct {
 	Database string
 	// DatabaseType 是与连接配置一致的数据库类型枚举。
 	DatabaseType uint32
+	// IgnoreFiles 过滤直接来源文件的普通成功 SQL，支持完整路径或路径段后缀。
+	// 构造时复制规则；慢 SQL 和错误不走来源过滤，避免隐藏数据库诊断。
+	IgnoreFiles []string
 }
 
 // NewLogger 构造 GORM 日志实现，支持控制台与 OTel 输出，并保留显式注入的身份读取器。
@@ -137,6 +140,8 @@ func NewLogger(config Config, identityReader LogIdentityReader) loger.Interface 
 		databaseType: config.DatabaseType,
 		// identityReader 只保存接入层提供的回调，不在构造时读取请求身份。
 		identityReader: identityReader,
+		// ignoreFiles 在初始化后只读，避免配置切片被外部修改。
+		ignoreFiles: normalizeIgnoreFiles(config.IgnoreFiles),
 	}
 }
 
@@ -156,6 +161,8 @@ type logger struct {
 	console bool
 	// identityReader 从每次 SQL 的上下文读取五项可信身份，避免跨请求缓存身份。
 	identityReader LogIdentityReader
+	// ignoreFiles 为规范化后的来源规则，只在普通成功 SQL 分支中读取。
+	ignoreFiles []string
 }
 
 // LogMode 设置日志级别，返回一个新的 logger（符合 gorm 约定）
@@ -267,12 +274,16 @@ func (l *logger) Trace(ctx context.Context, begin time.Time, fc func() (string, 
 		l.handleLog(ctx, loger.Warn, file, sql, slowLog, elapsed)
 
 	case l.LogLevel == loger.Info:
+		// 错误和慢 SQL 已由前面的分支处理，文件过滤只减少普通成功日志。
+		// 先匹配来源，再调用 fc，命中时跳过 SQL 格式化、身份读取和远程序列化。
+		file := fileWithLineNum()
+		if err == nil && l.ignoresFile(file) {
+			return
+		}
 		// 从回调取出 SQL 文本与影响行数
 		sql, rows := fc()
 		// timer 为耗时的毫秒值（浮点便于输出 3 位小数）
 		timer := float64(elapsed.Nanoseconds()) / 1e6
-		// file 为调用位置
-		file := fileWithLineNum()
 		date := time.Now().Format(time.DateTime)
 
 		// 控制台输出（若开启）
@@ -396,11 +407,16 @@ func convertOTelSeverityText(level loger.LogLevel) string {
 	}
 }
 
-// fileWithLineNum 在有限栈深度内寻找调用位置，排除 GORM 内部帧并保留测试帧。
+// fileWithLineNum 在有限栈深度内寻找 SQL 的直接来源，跳过 GORM 核心和驱动内部帧。
+// 保留测试文件以便验证真实调用链；未知来源返回空值，不据此过滤日志。
 func fileWithLineNum() string {
 	for i := 2; i < 15; i++ {
 		_, file, line, ok := runtime.Caller(i)
-		if ok && (!strings.Contains(file, "gorm.io/gorm") || strings.HasSuffix(file, "_test.go")) && !strings.Contains(file, "gormx/internal/logger.go") {
+		if !ok {
+			return ""
+		}
+		gormInternal := strings.Contains(file, "gorm.io/gorm") || strings.Contains(file, "gorm.io/driver/")
+		if !gormInternal || strings.HasSuffix(file, "_test.go") {
 			return file + ":" + strconv.FormatInt(int64(line), 10)
 		}
 	}
