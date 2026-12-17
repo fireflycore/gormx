@@ -3,7 +3,7 @@ module github.com/fireflycore/gormx
 go 1.27.3
 
 require (
-	github.com/fireflycore/go-utils v0.3.9
+	github.com/fireflycore/go-utils v0.3.10
 	github.com/go-sql-driver/mysql v1.9.3
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.9.2

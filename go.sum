@@ -5,8 +5,8 @@ github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XL
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc h1:U9qPSI2PIWSS1VwoXQT9A3Wy9MM3WgvqSxFWenqJduM=
 github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
-github.com/fireflycore/go-utils v0.3.9 h1:0sFDw+MusHZKcJNdBDufVYu/FiRhSDZu5AgBRW7JtU8=
-github.com/fireflycore/go-utils v0.3.9/go.mod h1:NlwInKCmlFFesJuU9tNTEmOwEA3Wq63byonRwv+lEgY=
+github.com/fireflycore/go-utils v0.3.10 h1:cEB2E3wD7ztEnuzc4If9DrOC92DZb0fxMuuWuAZHvaM=
+github.com/fireflycore/go-utils v0.3.10/go.mod h1:NlwInKCmlFFesJuU9tNTEmOwEA3Wq63byonRwv+lEgY=
 github.com/go-logr/logr v1.2.2/go.mod h1:jdQByPbusPIv2/zmleS9BjJVeZ6kBagPoEUsqbVz/1A=
 github.com/go-logr/logr v1.4.4 h1:tG4xh9yMsRCAiodLVTxyrkzSZ9+o0L1Kg/+cPVcbP/8=
 github.com/go-logr/logr v1.4.4/go.mod h1:9T104GzyrTigFIr8wt5mBrctHMim0Nb2HLGrmQ40KvY=

@@ -172,11 +172,19 @@ gormx 已全量集成 OpenTelemetry，无需手动配置插件，只需确保你
 
 ## 模型基类
 
-gormx 提供了一组可直接嵌入的模型基类：
-- gormx.Table：uint64 主键 + 软删除
-- gormx.TableUnique：uint64 主键 + 软删除（DeletedAt 上 uniqueIndex:idx_unique）
-- gormx.TableUUID：string 主键（UUIDv7）+ 软删除
-- gormx.TableUUIDUnique：string 主键（UUIDv7）+ 软删除（DeletedAt 上 uniqueIndex:idx_unique）
+`gormx.Table` 使用 uint64 主键，`gormx.TableUUID` 使用数据库生成的 UUIDv7 字符串主键。两者均内置 `DeletedAt`，有效记录的 `deleted_at` 为 0。
+
+在 PostgreSQL 中，若只要求有效记录的业务键唯一，可在业务字段上声明部分唯一索引。这样即使同一秒内多次删除和重建，历史行也能保留，无需重复声明 `DeletedAt`。
+
+```go
+type Project struct {
+    gormx.TableUUID
+    TenantId string `gorm:"type:uuid;uniqueIndex:idx_project_active,where:deleted_at = 0"`
+    Code     string `gorm:"uniqueIndex:idx_project_active"`
+}
+```
+
+已有表需要同步迁移旧唯一索引。若写入使用 `ON CONFLICT` 指定冲突目标，也要核对其列和条件。
 
 ### 分页 Scope
 
