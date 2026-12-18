@@ -1,6 +1,7 @@
 package gormx
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"testing"
@@ -29,7 +30,8 @@ func TestConfiguredSQLLevelAndSourceFilter(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			identityReads := 0
-			c := &Config{Logger: test.enabled, LoggerLevel: test.level, LoggerIgnoreFiles: test.ignore}
+			c := &Config{Logger: test.enabled, LoggerLevel: test.level}
+			c.WithLoggerIgnoreFiles(test.ignore)
 			// 身份读取只发生在构造操作日志时，不依赖外部 OTel 采集端。
 			c.WithLogIdentityReader(func(context.Context) logger.LogIdentity {
 				identityReads++
@@ -41,11 +43,33 @@ func TestConfiguredSQLLevelAndSourceFilter(t *testing.T) {
 			}
 		})
 	}
+}
+
+// 兼容旧连接配置中的多余字段，只有代码注册的来源可以过滤日志。
+func TestLoggerIgnoreFilesRegistration(t *testing.T) {
 	var c PostgresConfig
-	if err := json.Unmarshal([]byte(`{"logger":true,"logger_level":4,"logger_ignore_files":["internal/data/recovery.go"]}`), &c); err != nil {
+	if err := json.Unmarshal([]byte(`{"logger":true,"logger_level":4,"logger_ignore_files":["remote.go"]}`), &c); err != nil {
 		t.Fatal(err)
 	}
-	if c.LoggerLevel != gormlogger.Info || len(c.LoggerIgnoreFiles) != 1 {
-		t.Fatal("database config did not decode logging options")
+	if !c.Logger || c.LoggerLevel != gormlogger.Info || len(c.loggerIgnoreFiles) != 0 {
+		t.Fatal("unexpected log settings from JSON")
+	}
+
+	files := []string{"internal/data/poll.go"}
+	c.WithLoggerIgnoreFiles(files)
+	files[0] = "changed.go"
+	if len(c.loggerIgnoreFiles) != 1 || c.loggerIgnoreFiles[0] != "internal/data/poll.go" {
+		t.Fatal("registered files changed with caller slice")
+	}
+	encoded, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(encoded, []byte("logger_ignore_files")) || bytes.Contains(encoded, []byte("poll.go")) {
+		t.Fatal("registered files leaked into connection config")
+	}
+	c.WithLoggerIgnoreFiles(nil)
+	if len(c.loggerIgnoreFiles) != 0 {
+		t.Fatal("nil should clear registered files")
 	}
 }

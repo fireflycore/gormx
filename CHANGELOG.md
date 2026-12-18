@@ -1,5 +1,10 @@
 # 更新记录
 
+## v1.1.1
+
+- 移除数据库配置字段 `Config.LoggerIgnoreFiles`。原有 `logger_ignore_files` 配置请迁移到业务数据层，在建立连接前调用 `WithLoggerIgnoreFiles` 注册。
+- 过滤仅作用于控制台和 OTel Logs 的普通成功 SQL，慢 SQL 和错误仍按日志级别输出。
+
 ## v1.0.10
 
 - 将 `go-utils` 升级至 `v0.3.10`。

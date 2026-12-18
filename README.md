@@ -25,9 +25,9 @@ import (
 )
 
 func main() {
-	conf := &gormx.MysqlConf{
-		Conf: gormx.Conf{
-			Type:            gormx.Mysql,
+	conf := &gormx.MysqlConfig{
+		Config: gormx.Config{
+			Type:            4, // MySQL
 			Address:         "127.0.0.1:3306",
 			Database:        "demo",
 			Username:        "root",
@@ -42,9 +42,9 @@ func main() {
 	}
 
 	conf.WithLoggerConsole(true)
-	conf.WithAutoMigrate(true)
+	conf.WithLoggerIgnoreFiles([]string{"internal/data/background_poll.go"})
 
-	db, err := gormx.NewMysql(conf, []interface{}{})
+	db, err := gormx.NewMysql(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -63,9 +63,9 @@ import (
 )
 
 func main() {
-	conf := &gormx.PostgresConf{
-		Conf: gormx.Conf{
-			Type:            gormx.Postgres,
+	conf := &gormx.PostgresConfig{
+		Config: gormx.Config{
+			Type:            1, // PostgreSQL
 			Address:         "127.0.0.1:5432",
 			Database:        "demo",
 			Username:        "postgres",
@@ -80,9 +80,9 @@ func main() {
 	}
 
 	conf.WithLoggerConsole(true)
-	conf.WithAutoMigrate(true)
+	conf.WithLoggerIgnoreFiles([]string{"internal/data/background_poll.go"})
 
-	db, err := gormx.NewPostgres(conf, []interface{}{})
+	db, err := gormx.NewPostgres(conf)
 	if err != nil {
 		panic(err)
 	}
@@ -93,7 +93,7 @@ func main() {
 
 ## 配置说明
 
-初始化配置为 gormx.Conf，MySQL/Postgres 的配置结构分别为 gormx.MysqlConf / gormx.PostgresConf（匿名嵌入 Conf）。
+`gormx.MysqlConfig` 和 `gormx.PostgresConfig` 都嵌入了 `gormx.Config`，可以在业务数据层注册表和 SQL 日志过滤规则。
 
 常用字段：
 - Address：MySQL 为 host:port；Postgres 可为 host 或 host:port（未带端口默认 5432）
@@ -105,35 +105,34 @@ func main() {
 - PrepareStmt：启用预处理语句缓存
 - Logger：启用 SQL 日志（自动上报 OpenTelemetry Logs，配合 WithLoggerConsole 可同时输出到控制台）
 - LoggerLevel：SQL 日志级别，沿用 GORM 枚举：`1=Silent`、`2=Error`、`3=Warn`、`4=Info`；未配置或 `0` 保持 `Info`
-- LoggerIgnoreFiles：过滤指定来源文件的普通成功 SQL，统一作用于控制台和 OTel；错误和慢 SQL 继续保留
 
-保持 Info，仅过滤后台任务文件的配置示例：
+### 按来源文件过滤 SQL 日志
 
-```json
-{
-  "logger": true,
-  "logger_level": 4,
-  "logger_ignore_files": ["internal/data/background.go"]
-}
+数据库配置中的 `logger` 和 `logger_level` 控制开关和级别。升级后，Consul 中的旧字段 `logger_ignore_files` 不再生效。请在服务的 `internal/data` 中创建连接前注册文件列表。
+
+```go
+postgresConfig.WithTables(tables)
+postgresConfig.WithLoggerIgnoreFiles([]string{"internal/data/background_poll.go"})
+postgres, err := gormx.NewPostgres(postgresConfig)
 ```
 
-过滤规则匹配 SQL 日志 `path` 对应的直接来源文件，不含行号；支持完整路径或按路径段匹配的后缀，兼容 Windows 路径分隔符。来源路径由编译时文件标识决定，不相对于运行工作目录解析；绝对路径须与该标识一致，`-trimpath` 构建推荐使用目录后缀规则。优先填写包含目录的路径，单独的文件名会匹配所有同名来源。不支持通配符和正则，不按整个调用栈过滤。GORM 核心及驱动帧会跳过。
-
-同一来源文件内所有普通成功 SQL 都会被过滤，不能按函数区分。若只希望过滤后台查询，应将其集中在独立文件。命中规则时不再格式化普通 SQL 日志或上报 OTel；SQL 执行、链路 span 和事务行为保持原有逻辑。清空列表即可恢复普通日志，配置在创建连接时生效，修改后需重新创建连接或重启服务。
+- 按 SQL 日志 `path` 中的直接调用文件匹配，忽略行号，支持完整路径或按目录段匹配的后缀，兼容 Windows 分隔符。建议使用包含目录的后缀，适配模块缓存和 `-trimpath` 构建。单写文件名会匹配所有同名文件。规则不支持通配符、正则或调用栈匹配。
+- 同一文件内的所有普通成功 SQL 都会被过滤，包括查到数据的轮询。将定时查询单独放在一个文件中，可以保留业务读写日志。控制台和 OTel Logs 共用规则，慢 SQL 和错误仍按日志级别输出。SQL 执行、事务和链路追踪保持不变。
+- 每次调用都会覆盖原列表。多个来源请合并后一次注册，传入 `nil` 可清空列表。变更在下次创建数据库连接时生效。
 
 ### TLS
 
-当 Conf.Tls 同时配置了 CaCert / ClientCert / ClientCertKey 三个文件路径时启用 TLS，否则视为不启用：
+`Config.Tls` 使用 `github.com/fireflycore/go-utils/tlsx` 的 `TLS` 类型。配置完整的 CA 证书、客户端证书和私钥路径后启用 TLS。
 
 ```go
-conf := &gormx.PostgresConf{
-	Conf: gormx.Conf{
-		Type:     gormx.Postgres,
+conf := &gormx.PostgresConfig{
+	Config: gormx.Config{
+		Type:     1, // PostgreSQL
 		Address:  "127.0.0.1",
 		Database: "demo",
 		Username: "postgres",
 		Password: "postgres",
-		Tls: &gormx.TLS{
+		Tls: &tlsx.TLS{
 			CaCert:        "/path/to/ca.pem",
 			ClientCert:    "/path/to/client.pem",
 			ClientCertKey: "/path/to/client.key",

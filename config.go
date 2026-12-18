@@ -1,6 +1,8 @@
 package gormx
 
 import (
+	"slices"
+
 	"github.com/fireflycore/go-utils/tlsx"
 	"github.com/fireflycore/gormx/logger"
 	loger "gorm.io/gorm/logger"
@@ -58,9 +60,6 @@ type Config struct {
 	// LoggerLevel 使用 GORM 枚举：1=Silent、2=Error、3=Warn、4=Info。
 	// 未配置或为 0 时保持 Info，不改变既有服务的普通 SQL 日志行为。
 	LoggerLevel loger.LogLevel `json:"logger_level,omitempty"`
-	// LoggerIgnoreFiles 按 SQL 直接调用文件过滤普通成功日志，同时作用于控制台和 OTel。
-	// 规则不含行号，支持完整路径或路径段后缀；不匹配整条调用栈，不影响慢 SQL 和错误。
-	LoggerIgnoreFiles []string `json:"logger_ignore_files,omitempty"`
 
 	// tables 为需要迁移的表结构，用于 AutoMigrate。
 	tables []interface{} `json:"-"`
@@ -68,6 +67,8 @@ type Config struct {
 	autoMigrate bool `json:"-"`
 	// loggerConsole 控制是否输出到控制台。
 	loggerConsole bool `json:"-"`
+	// loggerIgnoreFiles 由业务服务在数据层注册，不从数据库连接配置读取。
+	loggerIgnoreFiles []string `json:"-"`
 	// identityReader 由框架接入层注入，仅提供可信日志身份；未配置时不推断身份。
 	identityReader logger.LogIdentityReader
 }
@@ -75,6 +76,12 @@ type Config struct {
 // WithLoggerConsole 设置是否将 SQL 日志输出到控制台。
 func (c *Config) WithLoggerConsole(state bool) {
 	c.loggerConsole = state
+}
+
+// WithLoggerIgnoreFiles 设置忽略普通成功 SQL 日志的来源文件，重复调用会覆盖旧列表。
+// 支持完整文件路径或按目录段匹配的后缀，不含行号。慢 SQL 和错误仍按日志级别输出。
+func (c *Config) WithLoggerIgnoreFiles(files []string) {
+	c.loggerIgnoreFiles = slices.Clone(files)
 }
 
 // WithTables 设置需要迁移的表结构。

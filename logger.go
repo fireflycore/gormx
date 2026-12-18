@@ -38,6 +38,6 @@ func NewLogger(c *Config) loger.Interface {
 		// DatabaseType 记录库类型，便于日志聚合。
 		DatabaseType: c.Type,
 		// IgnoreFiles 由 logger 在构造时复制，避免运行期读取调用方的可变切片。
-		IgnoreFiles: c.LoggerIgnoreFiles,
+		IgnoreFiles: c.loggerIgnoreFiles,
 	}, c.identityReader)
 }
