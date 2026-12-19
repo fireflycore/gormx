@@ -33,7 +33,17 @@ return manager.InTx(ctx, func(txCtx context.Context) error {
 
 ## 仓储接入
 
-同一连接池只需创建一次 `*tx.Manager`，通过 Wire 注入仓储、用例及事件运行时。普通读写和事件处理使用同一份事务上下文。业务用例需要编排多个仓储时，使用 `wire.Bind(new(tx.Transaction), new(*tx.Manager))` 将同一个实例绑定到业务接口。
+同一连接池只需创建一次 `*tx.Manager`，供仓储和事件运行时共用。需要编排多个仓储时，在业务服务的数据层注册以下两个 Wire 构造函数，用例通过 `tx.Transaction` 接收同一实例。
+
+```go
+func NewTxManager(db *gorm.DB) (*tx.Manager, error) {
+    return tx.NewManager(db)
+}
+
+func NewTransaction(manager *tx.Manager) tx.Transaction {
+    return manager
+}
+```
 
 `tx.Transaction` 提供 `InTx`、`InRootTx`、`InRootTxWithOptions` 和 `RegisterAfterCommit`。业务层只传递上下文，无需接触 GORM 句柄。已有的 `TxManager` 与 `SavePointManage` 接口保持兼容。
 

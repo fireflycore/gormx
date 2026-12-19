@@ -222,7 +222,7 @@ db = db.Scopes(scope.WithPagination(1, 20))
 
 ## 本地事务
 
-将同一 `*tx.Manager` 通过 `wire.Bind(new(tx.Transaction), new(*tx.Manager))` 注入业务用例，仓储和事件运行时继续使用该实例。[事务接入说明](tx/README.md)列出了各个入口的提交边界。
+业务服务可在数据层提供 `NewTransaction(manager *tx.Manager) tx.Transaction`，把仓储和事件运行时共用的管理器直接返回给业务用例。[事务接入说明](tx/README.md)列出了各个入口的提交边界。
 
 ## 语句错误映射
 
