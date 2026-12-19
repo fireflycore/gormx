@@ -6,7 +6,7 @@
 go test -race -count=1 ./...
 ```
 
-普通测试包含 SQL 日志级别、来源文件过滤、控制台与 OTel 输出一致性、慢 SQL 和错误保留；使用内存日志捕获与 GORM DryRun，不需要日志采集端或数据库。可用 `go test -trimpath -race ./logger` 验证裁剪构建路径后的匹配。
+普通测试覆盖 SQL 日志级别、来源文件过滤、控制台与 OTel 输出一致性、慢 SQL 和错误保留。使用内存采集器验证 SQL 子 Span 的父子关系、时间和日志关联，以及连接池指标的注册与注销，无需外部采集端或数据库。可用 `go test -trimpath -race ./...` 验证裁剪构建路径后的匹配。
 
 ## PostgreSQL 集成测试
 

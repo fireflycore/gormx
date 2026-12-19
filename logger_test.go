@@ -8,38 +8,58 @@ import (
 	"time"
 
 	"github.com/fireflycore/gormx/logger"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	gormlogger "gorm.io/gorm/logger"
 )
 
 // TestConfiguredSQLLevelAndSourceFilter 验证配置层正确传递级别、总开关和来源规则。
 func TestConfiguredSQLLevelAndSourceFilter(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	defer tp.Shutdown(context.Background())
+	ctx, parent := tp.Tracer("test").Start(t.Context(), "request")
+	defer parent.End()
+
 	for _, test := range []struct {
 		name        string
 		level       gormlogger.LogLevel
 		ignore      []string
 		enabled     bool
+		sqlSpan     bool
 		wantEmitted bool
 	}{
 		{name: "default info", enabled: true, wantEmitted: true},
-		{name: "explicit info", level: gormlogger.Info, enabled: true, wantEmitted: true},
-		{name: "warn", level: gormlogger.Warn, enabled: true},
-		{name: "error", level: gormlogger.Error, enabled: true},
-		{name: "silent", level: gormlogger.Silent, enabled: true},
-		{name: "disabled", level: gormlogger.Info},
-		{name: "source filtered", level: gormlogger.Info, ignore: []string{"gormx/logger_test.go"}, enabled: true},
+		{name: "explicit info", level: gormlogger.Info, enabled: true, sqlSpan: true, wantEmitted: true},
+		{name: "warn", level: gormlogger.Warn, enabled: true, sqlSpan: true},
+		{name: "error", level: gormlogger.Error, enabled: true, sqlSpan: true},
+		{name: "silent", level: gormlogger.Silent, enabled: true, sqlSpan: true},
+		{name: "disabled", level: gormlogger.Info, sqlSpan: true},
+		{name: "source filtered", level: gormlogger.Info, ignore: []string{"gormx/logger_test.go"}, enabled: true, sqlSpan: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			recorder.Reset()
 			identityReads := 0
 			c := &Config{Logger: test.enabled, LoggerLevel: test.level}
+			if test.sqlSpan {
+				c.WithSQLSpan(true)
+			}
 			c.WithLoggerIgnoreFiles(test.ignore)
 			// 身份读取只发生在构造操作日志时，不依赖外部 OTel 采集端。
 			c.WithLogIdentityReader(func(context.Context) logger.LogIdentity {
 				identityReads++
 				return logger.LogIdentity{}
 			})
-			NewLogger(c).Trace(context.Background(), time.Now(), func() (string, int64) { return "SELECT ?", 0 }, nil)
+			NewLogger(c).Trace(ctx, time.Now(), func() (string, int64) { return "SELECT ?", 0 }, nil)
 			if (identityReads > 0) != test.wantEmitted {
 				t.Fatalf("emitted=%t want=%t", identityReads > 0, test.wantEmitted)
+			}
+			want := 0
+			if test.sqlSpan && test.wantEmitted {
+				want = 1
+			}
+			if got := len(recorder.Ended()); got != want {
+				t.Fatalf("SQL spans=%d want=%d", got, want)
 			}
 		})
 	}

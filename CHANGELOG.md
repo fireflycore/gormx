@@ -1,5 +1,11 @@
 # 更新记录
 
+## v1.1.2
+
+- MySQL 和 PostgreSQL 移除 `otelgorm`。SQL 操作统一由 GORM 日志入口处理，默认只输出日志。日志新增 `rows`。
+- 数据层可通过 `WithSQLSpan(true)` 为已有请求或事件链路记录 SQL 子 Span。子 Span 遵循日志级别和来源过滤，日志可通过 `sql_span_id` 对应到具体操作。
+- 连接池指标由自动注册改为显式调用 `RegisterPoolMetrics`，保留 9 个 `go.sql.connections_*` 指标并增加池名标签。升级前请检查相关看板和告警。
+
 ## v1.1.1
 
 - 移除数据库配置字段 `Config.LoggerIgnoreFiles`。原有 `logger_ignore_files` 配置请迁移到业务数据层，在建立连接前调用 `WithLoggerIgnoreFiles` 注册。

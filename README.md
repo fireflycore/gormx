@@ -2,7 +2,7 @@
 
 基于 gorm 的工程化封装，提供：
 - MySQL/Postgres 初始化（TLS、连接池、命名策略、可选 AutoMigrate）
-- **全量可观测性集成**（OpenTelemetry Logs + Traces）
+- OpenTelemetry SQL 操作日志、可选的 SQL 子 Span 和连接池指标
 - 常用模型基类（自增主键、UUIDv7 主键、软删除）
 - 常用 scope（分页）
 - [本地事务与 AfterCommit](tx/README.md)：DB 身份绑定、rollback-only 嵌套、受控保存点与事务 Context 生命周期
@@ -117,7 +117,7 @@ postgres, err := gormx.NewPostgres(postgresConfig)
 ```
 
 - 按 SQL 日志 `path` 中的直接调用文件匹配，忽略行号，支持完整路径或按目录段匹配的后缀，兼容 Windows 分隔符。建议使用包含目录的后缀，适配模块缓存和 `-trimpath` 构建。单写文件名会匹配所有同名文件。规则不支持通配符、正则或调用栈匹配。
-- 同一文件内的所有普通成功 SQL 都会被过滤，包括查到数据的轮询。将定时查询单独放在一个文件中，可以保留业务读写日志。控制台和 OTel Logs 共用规则，慢 SQL 和错误仍按日志级别输出。SQL 执行、事务和链路追踪保持不变。
+- 同一文件内的所有普通成功 SQL 都会被过滤，包括查到数据的轮询。将定时查询单独放在一个文件中，可以保留业务读写日志。控制台和 OTel Logs 共用规则，慢 SQL 和错误仍按日志级别输出。过滤不影响 SQL 执行和事务。
 - 每次调用都会覆盖原列表。多个来源请合并后一次注册，传入 `nil` 可清空列表。变更在下次创建数据库连接时生效。
 
 ### TLS
@@ -141,33 +141,54 @@ conf := &gormx.PostgresConfig{
 }
 ```
 
-## 可观测性 (Observability)
+## SQL 日志与链路关联
 
-gormx 已全量集成 OpenTelemetry，无需手动配置插件，只需确保你的应用已初始化全局 OTel Tracer/Logger Provider（例如使用 go-micro 框架）。
+应用初始化全局 OTel `LoggerProvider` 并开启 `Config.Logger` 后，gormx 只通过 GORM 的 `Logger.Trace` 上报 SQL 操作日志。关闭 `Config.Logger` 会同时关闭 OTel SQL 日志和控制台 SQL 输出。`WithLoggerConsole(false)` 只关闭控制台。
 
-### 1. Logs (日志审计)
+使用 `db.WithContext(ctx)` 传入请求上下文。若上下文有有效的 Span，日志正文的 `trace_id` 和 `parent_id` 分别记录当前 Trace ID 和当前 Span ID。没有有效 Span 时两者留空。可在 Loki 中按请求的 Trace ID 查找 `log_type=operation` 的记录，查看 `database`、`statement`、`result`、`duration`（微秒）、`rows`（-1 表示未知）和 `path`。
 
-开启 `Config.Logger = true` 后，gormx 按配置级别和来源文件过滤规则，通过 OTel Logs SDK 上报 SQL 执行记录。
-- **Log Type**: `operation`
-- **Fields**: `database`, `statement`, `result`, `duration`, `rows`, `trace_id`, `user_id`, `app_id`, `tenant_id` 等。
-- **Destination**: 通常发往 OTel Collector -> Loki。
+从 v1.1.1 升级时请留意，MySQL 和 PostgreSQL 均已移除 `otelgorm`。原有的 `gorm.*` Span 和连接池指标都不再自动注册。服务可在数据层分别启用下列能力，无需新增连接配置字段。
 
-**注意**：
-- 必须使用 `db.WithContext(ctx)` 执行 SQL，否则无法提取 TraceID 和 UserID。
-- 身份只来自显式注入的 `WithLogIdentityReader`，不读取 gRPC metadata 或 token；未接入时身份为空。
-- reader 返回 `logger.LogIdentity`，只包含原有五项身份 `UserId / AppId / TenantId / ServiceAppId / ServiceInstanceId`，由消费方适配框架 `service.TrustedLogIdentity(ctx)`；ORM 不依赖 go-micro 或 LHDHT，不复制完整请求上下文。
-- 默认 SQL 绑定参数不展开，数据库错误保留原有诊断文本；身份视图没有 session 或凭证。不承诺自动脱敏 SQL 字面量或驱动错误文本，调用方不能将敏感值拼接到其中。
+### SQL 子 Span
 
-### 2. Traces (链路追踪)
+需要在 Tempo 时间线上查看请求中各次 SQL 的耗时时，在创建连接前启用子 Span。
 
-初始化数据库时，gormx 会自动挂载 `otelgorm` 插件。
-- 自动为每个 SQL 操作创建 Span。
-- Span 名称格式：`SELECT demo.users`。
-- **Destination**: 通常发往 OTel Collector -> Tempo/Jaeger。
+```go
+cfg.Logger = true
+cfg.WithSQLSpan(true)
+cfg.WithLoggerIgnoreFiles([]string{"internal/data/background_poll.go"})
+```
 
-**注意**：
-- 如果未初始化全局 TracerProvider，插件会自动静默，不会报错。
-- 同样需要 `db.WithContext(ctx)` 才能将 SQL Span 正确关联到父 Trace。
+- `Logger.Trace` 在操作完成后，按 GORM 的开始时间和日志耗时补记一个客户端子 Span。这个时间区间包含 GORM 的处理时间。只有上级 Span 正在记录时才会创建子 Span，后台任务不会自动开启根 Trace。
+- SQL 子 Span 和日志共用 `Logger`、`LoggerLevel` 和来源过滤。被忽略的普通成功轮询两者都不产生。慢 SQL 和错误仍按级别保留。没有记录中的上级 Span 时，符合条件的日志照常上报。
+- Span 名取常见 SQL 操作名，如 `SELECT` 或 `UPDATE`。以 `WITH`、注释或未知操作开头时统一使用 `SQL`。Span 可记录库名、数据库类型、已知行数和错误类型，省略 SQL 原文、绑定值和错误文本。查询无记录不会标记为数据库故障。
+- 日志仍关联调用方的 Span。记录子 Span 时，额外的 `sql_span_id` 可用于区分同一 Trace 中的多次 SQL。
+
+### 连接池指标
+
+服务初始化 OTel `MeterProvider` 后，可为每个 `*sql.DB` 注册一次指标。池名在服务实例内应稳定且唯一。采集只读取本地 `pool.Stats()`，不执行 SQL，与日志开关无关。
+
+```go
+pool, err := db.DB()
+if err != nil {
+    return err
+}
+defer pool.Close()
+reg, err := gormx.RegisterPoolMetrics(pool, "primary")
+if err != nil {
+    return err
+}
+defer reg.Unregister()
+// 在当前作用域内使用数据库。
+```
+
+服务使用 Wire 时，将注销和关闭放入返回的清理函数，先注销再关闭池。沿用 `go.sql.connections_*` 的 9 个指标名，覆盖连接上限、打开、占用、空闲、等待次数、累计等待时间（纳秒）及三类关闭计数。看板可按 `db.client.connection.pool.name` 区分连接池。
+
+### 身份与参数
+
+- 身份只来自 `WithLogIdentityReader` 显式注入的读取器。未接入时身份为空，gormx 不读取 gRPC metadata 或 token。
+- 读取器返回 `logger.LogIdentity`，包含 `UserId`、`AppId`、`TenantId`、`ServiceAppId`、`ServiceInstanceId`。消费方可适配框架的 `service.TrustedLogIdentity(ctx)`。
+- 自定义 logger 的 `ParamsFilter` 保留 SQL 占位符。GORM v1.31.1 的 `Raw(...).Scan(...)` 会先使用内部记录器，传给 logger 的 SQL 可能已展开绑定值。SQL 字面量和驱动错误也会按原文记录。处理敏感信息时请先核对实际日志内容。
 
 ## 模型基类
 

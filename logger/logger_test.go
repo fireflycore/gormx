@@ -24,9 +24,14 @@ import (
 type captureLogger struct {
 	embedded.Logger              // 嵌入 OTel 接口约定，本测试仅实现记录收集与启用判断。
 	records         []log.Record // 按写入顺序保存记录，用于核对可信身份、诊断文本与脱敏边界。
+	spans           []trace.SpanContext
 }
 
-func (l *captureLogger) Emit(_ context.Context, r log.Record)              { l.records = append(l.records, r) }
+func (l *captureLogger) Emit(ctx context.Context, r log.Record) {
+	l.records = append(l.records, r)
+	l.spans = append(l.spans, trace.SpanContextFromContext(ctx))
+}
+
 func (*captureLogger) Enabled(context.Context, log.EnabledParameters) bool { return true }
 
 // captureProvider 将全局 OTel 日志输出定向到测试捕获器。
@@ -83,9 +88,14 @@ func TestInjectedIdentityOnlyAndActiveSpan(t *testing.T) {
 		t.Fatal(err)
 	}
 	if anonymous.UserId != "" || verified.UserId != "trusted" || verified.AppId != "login-app" || verified.ServiceAppId != "local" ||
-		verified.TenantId != "tenant" || verified.ServiceInstanceId != "instance" ||
-		verified.TraceId != span.TraceID().String() || verified.Path == "" {
+		verified.TenantId != "tenant" || verified.ServiceInstanceId != "instance" || verified.Path == "" {
 		t.Fatal(verified)
+	}
+	// 日志正文和传给 OTel 的上下文都应关联调用方的活动 span。
+	for i, record := range []OperationLogger{anonymous, verified, failed} {
+		if !capture.spans[i].Equal(span) || record.TraceId != span.TraceID().String() || record.ParentId != span.SpanID().String() {
+			t.Fatalf("log %d lost the active span", i)
+		}
 	}
 	// 错误不能统一写成 error 字符串，约束冲突等诊断信息必须保留。
 	if failed.Result != "unique constraint violated" {

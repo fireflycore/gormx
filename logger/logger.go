@@ -26,7 +26,7 @@ const (
 type OperationLogger struct {
 	// Database 是当前连接使用的数据库名称。
 	Database string `json:"database"`
-	// Statement 是 GORM 回调提供的 SQL 文本；绑定参数不展开，但不清理已拼入的字面量。
+	// Statement 是 GORM 回调提供的 SQL 文本。Scan 的内部记录器可能已展开绑定参数。
 	Statement string `json:"statement"`
 	// Result 保留成功标记、慢 SQL 提示或数据库错误原文，不统一替换为固定错误字符串。
 	Result string `json:"result"`
@@ -35,6 +35,8 @@ type OperationLogger struct {
 
 	// Duration 是 SQL 执行耗时，单位为微秒。
 	Duration uint64 `json:"duration"`
+	// Rows 为 GORM 返回的行数，-1 表示未知。
+	Rows int64 `json:"rows"`
 
 	// Level 使用既有数值约定：1 为信息、2 为警告、3 为错误，0 表示其他级别。
 	Level uint32 `json:"level"`
@@ -45,6 +47,8 @@ type OperationLogger struct {
 	TraceId string `json:"trace_id"`
 	// ParentId 沿用既有日志字段名，实际记录当前 span Id，不解析其父 span。
 	ParentId string `json:"parent_id"`
+	// SQLSpanId 仅在记录 SQL 子 Span 时提供，用于定位同一请求内的具体操作。
+	SQLSpanId string `json:"sql_span_id,omitempty"`
 
 	// UserId 是可信读取器提供的用户标识，无用户身份时为空。
 	UserId string `json:"user_id"`
@@ -85,6 +89,8 @@ type Config struct {
 
 	// Console 只控制控制台输出，不关闭符合日志级别的 OTel SQL 日志。
 	Console bool
+	// SQLSpan 为通过日志过滤的 SQL 记录子 Span，默认关闭。
+	SQLSpan bool
 	// Database 是 SQL 日志使用的数据库名称。
 	Database string
 	// DatabaseType 是与连接配置一致的数据库类型枚举。
@@ -134,6 +140,7 @@ func NewLogger(config Config, identityReader LogIdentityReader) loger.Interface 
 		traceErrStr:  traceErrStr,
 		// console 控制是否输出到控制台
 		console: config.Console,
+		sqlSpan: config.SQLSpan,
 		// database 记录库名便于聚合检索
 		database: config.Database,
 		// databaseType 记录库类型便于聚合检索
@@ -159,6 +166,7 @@ type logger struct {
 	databaseType uint32
 	// console 控制台输出开关
 	console bool
+	sqlSpan bool
 	// identityReader 从每次 SQL 的上下文读取五项可信身份，避免跨请求缓存身份。
 	identityReader LogIdentityReader
 	// ignoreFiles 为规范化后的来源规则，只在普通成功 SQL 分支中读取。
@@ -218,101 +226,67 @@ func (l *logger) Error(_ context.Context, msg string, data ...interface{}) {
 	}
 }
 
-// Trace 记录 SQL 执行信息（成功/慢 SQL/错误）
+// Trace 先决定日志级别和来源，再为同一次 SQL 输出日志和可选的子 Span。
 func (l *logger) Trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error) {
-	// Silent 模式不输出任何日志
 	if l.LogLevel <= loger.Silent {
 		return
 	}
 
-	// elapsed 为 SQL 执行耗时
-	elapsed := time.Since(begin)
-	// 按错误/慢 SQL/普通 SQL 分支处理
+	end := time.Now()
+	elapsed := end.Sub(begin)
+	var level loger.LogLevel
 	switch {
-	case err != nil && l.LogLevel >= loger.Error && (!errors.Is(err, loger.ErrRecordNotFound) || !l.IgnoreRecordNotFoundError):
-		// 从回调取出 SQL 文本与影响行数
-		sql, rows := fc()
-		// timer 为耗时的毫秒值（浮点便于输出 3 位小数）
-		timer := float64(elapsed.Nanoseconds()) / 1e6
-		// file 为调用位置
-		file := fileWithLineNum()
-		date := time.Now().Format(time.DateTime)
-
-		// 控制台输出（若开启）
-		if l.console {
-			rowsStr := "-"
-			if rows != -1 {
-				rowsStr = fmt.Sprintf("%v", rows)
-			}
-			// 错误模板保留原始错误文本，便于定位约束冲突、缺失字段等数据库问题。
-			fmt.Printf(l.traceErrStr+"\n", date, l.database, rowsStr, timer, file, err, sql)
-		}
-		// OTel 结构化日志同样保留错误诊断，不以固定的 error 字符串替换。
-		l.handleLog(ctx, loger.Error, file, sql, err.Error(), elapsed)
-
-	case elapsed > l.SlowThreshold && l.SlowThreshold != 0 && l.LogLevel >= loger.Warn:
-		// 从回调取出 SQL 文本与影响行数
-		sql, rows := fc()
-		// slowLog 为慢 SQL 标记文本
-		slowLog := fmt.Sprintf("SLOW SQL >= %v", l.SlowThreshold)
-		// timer 为耗时的毫秒值（浮点便于输出 3 位小数）
-		timer := float64(elapsed.Nanoseconds()) / 1e6
-		// file 为调用位置
-		file := fileWithLineNum()
-		date := time.Now().Format(time.DateTime)
-
-		// 控制台输出（若开启）
-		if l.console {
-			rowsStr := "-"
-			if rows != -1 {
-				rowsStr = fmt.Sprintf("%v", rows)
-			}
-			// 慢查询日志分别输出阈值提示与 SQL，耗时按毫秒展示。
-			fmt.Printf(l.traceWarnStr+"\n", date, l.database, rowsStr, timer, file, slowLog, sql)
-		}
-		// OTel 日志的结果字段记录慢查询阈值提示。
-		l.handleLog(ctx, loger.Warn, file, sql, slowLog, elapsed)
-
+	case err != nil && (!l.IgnoreRecordNotFoundError || !errors.Is(err, loger.ErrRecordNotFound)):
+		level = loger.Error
+	case l.SlowThreshold != 0 && elapsed > l.SlowThreshold && l.LogLevel >= loger.Warn:
+		level = loger.Warn
 	case l.LogLevel == loger.Info:
-		// 错误和慢 SQL 已由前面的分支处理，文件过滤只减少普通成功日志。
-		// 先匹配来源，再调用 fc，命中时跳过 SQL 格式化、身份读取和远程序列化。
-		file := fileWithLineNum()
-		if err == nil && l.ignoresFile(file) {
-			return
-		}
-		// 从回调取出 SQL 文本与影响行数
-		sql, rows := fc()
-		// timer 为耗时的毫秒值（浮点便于输出 3 位小数）
-		timer := float64(elapsed.Nanoseconds()) / 1e6
-		date := time.Now().Format(time.DateTime)
-
-		// 控制台输出（若开启）
-		if l.console {
-			rowsStr := "-"
-			if rows != -1 {
-				rowsStr = fmt.Sprintf("%v", rows)
-			}
-			// 成功日志输出行数、毫秒耗时、调用位置与 SQL。
-			fmt.Printf(l.traceStr+"\n", date, l.database, rowsStr, timer, file, sql)
-		}
-		// OTel 日志使用固定成功标记，不扩展请求或身份字段。
-		l.handleLog(ctx, loger.Info, file, sql, ResultSuccess, elapsed)
+		level = loger.Info
+	default:
+		return
 	}
-}
 
-// handleLog 组装 SQL 操作日志，从活动 span 和显式读取器分别提取追踪信息与可信身份。
-func (l *logger) handleLog(ctx context.Context, level loger.LogLevel, path, smt, result string, elapsed time.Duration) {
-	// log 为结构化日志内容，字段名保持相对稳定便于下游解析
+	// 来源过滤只作用于普通成功 SQL，命中后跳过格式化、身份读取和所有上报。
+	file := fileWithLineNum()
+	if level == loger.Info && err == nil && l.ignoresFile(file) {
+		return
+	}
+
+	statement, rows := fc()
+	result := ResultSuccess
+	switch level {
+	case loger.Error:
+		result = err.Error()
+	case loger.Warn:
+		result = fmt.Sprintf("SLOW SQL >= %v", l.SlowThreshold)
+	}
+
+	if l.console {
+		rowText := "-"
+		if rows != -1 {
+			rowText = strconv.FormatInt(rows, 10)
+		}
+		date := end.Format(time.DateTime)
+		ms := float64(elapsed) / float64(time.Millisecond)
+		switch level {
+		case loger.Error:
+			fmt.Printf(l.traceErrStr+"\n", date, l.database, rowText, ms, file, result, statement)
+		case loger.Warn:
+			fmt.Printf(l.traceWarnStr+"\n", date, l.database, rowText, ms, file, result, statement)
+		case loger.Info:
+			fmt.Printf(l.traceStr+"\n", date, l.database, rowText, ms, file, statement)
+		}
+	}
+
 	logData := &OperationLogger{
 		Database:  l.database,
-		Statement: smt,
+		Statement: statement,
 		Result:    result,
-		Path:      path,
-
-		Duration: uint64(elapsed.Microseconds()),
-
-		Level: levelConvertValue(level),
-		Type:  l.databaseType,
+		Path:      file,
+		Duration:  uint64(elapsed.Microseconds()),
+		Rows:      rows,
+		Level:     levelConvertValue(level),
+		Type:      l.databaseType,
 	}
 
 	// 从当前 SQL 执行上下文提取链路信息，不解析原始追踪头或使用入站快照。
@@ -320,6 +294,9 @@ func (l *logger) handleLog(ctx context.Context, level loger.LogLevel, path, smt,
 	if spanCtx.IsValid() {
 		logData.TraceId = spanCtx.TraceID().String()
 		logData.ParentId = spanCtx.SpanID().String()
+		if l.sqlSpan {
+			logData.SQLSpanId = l.recordSQLSpan(ctx, begin, end, statement, rows, err)
+		}
 	}
 
 	// 未接入读取器时保留空身份；即使存在明文身份头也不能据此补值。
@@ -333,19 +310,15 @@ func (l *logger) handleLog(ctx context.Context, level loger.LogLevel, path, smt,
 		logData.ServiceInstanceId = i.ServiceInstanceId
 	}
 
-	l.emitOTelOperationLog(ctx, level, logData)
+	l.emitOTelOperationLog(ctx, level, logData, end)
 }
 
 // emitOTelOperationLog 将操作日志写入全局 OTel 日志管线，并沿用当前上下文的链路关联。
-func (l *logger) emitOTelOperationLog(ctx context.Context, level loger.LogLevel, logData *OperationLogger) {
-	if logData == nil {
-		return
-	}
-
+func (l *logger) emitOTelOperationLog(ctx context.Context, level loger.LogLevel, logData *OperationLogger, end time.Time) {
 	otelLogger := global.Logger("gormx")
 
 	var record log.Record
-	record.SetTimestamp(time.Now())
+	record.SetTimestamp(end)
 	record.SetSeverity(convertOTelSeverity(level))
 	record.SetSeverityText(convertOTelSeverityText(level))
 
@@ -364,8 +337,12 @@ func (l *logger) emitOTelOperationLog(ctx context.Context, level loger.LogLevel,
 		attribute.String("result", logData.Result),
 		attribute.String("path", logData.Path),
 		attribute.Int64("duration", int64(logData.Duration)),
+		attribute.Int64("rows", logData.Rows),
 		attribute.Int64("db_type", int64(logData.Type)),
 	)
+	if logData.SQLSpanId != "" {
+		record.AddAttributes(attribute.String("sql_span_id", logData.SQLSpanId))
+	}
 	if logData.UserId != "" {
 		record.AddAttributes(attribute.String("user_id", logData.UserId))
 	}

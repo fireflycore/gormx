@@ -33,6 +33,7 @@ func NewLogger(c *Config) loger.Interface {
 		},
 		// Console 控制是否输出到控制台。
 		Console: c.loggerConsole,
+		SQLSpan: c.sqlSpan,
 		// Database 记录库名，便于日志聚合。
 		Database: c.Database,
 		// DatabaseType 记录库类型，便于日志聚合。

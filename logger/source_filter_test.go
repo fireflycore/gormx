@@ -127,4 +127,7 @@ func TestSourceFilterThroughGORMAndUnfilteredCaller(t *testing.T) {
 	if !strings.Contains(record.Path, "source_filter_fixture_test.go:") || strings.Contains(record.Statement, "private-value") {
 		t.Fatalf("incorrect origin or exposed parameters: %+v", record)
 	}
+	if capture.spans[0].IsValid() || record.TraceId != "" || record.ParentId != "" {
+		t.Fatal("SQL without an active span should have no trace identifiers")
+	}
 }

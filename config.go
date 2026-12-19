@@ -53,9 +53,8 @@ type Config struct {
 	// PrepareStmt 为 true 时，gorm 将启用预处理语句缓存。
 	PrepareStmt bool `json:"prepare_stmt"`
 
-	// 是否启用SQL日志（调试建议开启，生产环境建议关闭）
-	// Logger 控制 SQL 日志总开关，关闭时级别和来源过滤配置均不生效。
-	// 开启后按相同规则输出到 OTel；WithLoggerConsole 额外控制控制台输出。
+	// Logger 控制 SQL 日志总开关。开启后通过 OTel Logs 上报，WithLoggerConsole 可额外开启控制台输出。
+	// 日志关联上下文中的活动 Span，默认不创建 SQL 子 Span。
 	Logger bool `json:"logger"`
 	// LoggerLevel 使用 GORM 枚举：1=Silent、2=Error、3=Warn、4=Info。
 	// 未配置或为 0 时保持 Info，不改变既有服务的普通 SQL 日志行为。
@@ -67,6 +66,8 @@ type Config struct {
 	autoMigrate bool `json:"-"`
 	// loggerConsole 控制是否输出到控制台。
 	loggerConsole bool `json:"-"`
+	// sqlSpan 由业务数据层在创建连接前开启。
+	sqlSpan bool `json:"-"`
 	// loggerIgnoreFiles 由业务服务在数据层注册，不从数据库连接配置读取。
 	loggerIgnoreFiles []string `json:"-"`
 	// identityReader 由框架接入层注入，仅提供可信日志身份；未配置时不推断身份。
@@ -76,6 +77,11 @@ type Config struct {
 // WithLoggerConsole 设置是否将 SQL 日志输出到控制台。
 func (c *Config) WithLoggerConsole(state bool) {
 	c.loggerConsole = state
+}
+
+// WithSQLSpan 为通过日志过滤的 SQL 记录子 Span。仅在上级 Span 正在记录时生效。
+func (c *Config) WithSQLSpan(enabled bool) {
+	c.sqlSpan = enabled
 }
 
 // WithLoggerIgnoreFiles 设置忽略普通成功 SQL 日志的来源文件，重复调用会覆盖旧列表。
