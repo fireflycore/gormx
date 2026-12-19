@@ -66,3 +66,17 @@ func RegisterPoolMetrics(pool *sql.DB, name string) (metric.Registration, error)
 		return nil
 	}, maxOpen, open, inUse, idle, waits, waitTime, maxIdleClosed, maxIdleTimeClosed, maxLifetimeClosed)
 }
+
+func poolCleanup(pool *sql.DB, name string, metrics bool) (func(), error) {
+	if !metrics {
+		return func() { _ = pool.Close() }, nil
+	}
+	reg, err := RegisterPoolMetrics(pool, name)
+	if err != nil {
+		return nil, err
+	}
+	return func() {
+		_ = reg.Unregister()
+		_ = pool.Close()
+	}, nil
+}

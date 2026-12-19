@@ -182,7 +182,9 @@ defer reg.Unregister()
 // 在当前作用域内使用数据库。
 ```
 
-服务使用 Wire 时，将注销和关闭放入返回的清理函数，先注销再关闭池。沿用 `go.sql.connections_*` 的 9 个指标名，覆盖连接上限、打开、占用、空闲、等待次数、累计等待时间（纳秒）及三类关闭计数。看板可按 `db.client.connection.pool.name` 区分连接池。
+使用 Wire 时，PostgreSQL 的 provider 可直接返回 `gormx.NewPostgresWithCleanup(cfg, "primary", telemetry.Metrics)`。它返回 `(*gorm.DB, func(), error)`。退出时先注销指标，再关闭连接池。使用此入口时不要再为该池调用 `RegisterPoolMetrics`。
+
+沿用 `go.sql.connections_*` 的 9 个指标名，覆盖连接上限、打开、占用、空闲、等待次数、累计等待时间（纳秒）及三类关闭计数。看板可按 `db.client.connection.pool.name` 区分连接池。
 
 ### 身份与参数
 
@@ -217,6 +219,29 @@ db = db.Scopes(scope.WithPagination(1, 20))
 分页规则：
 - page 从 1 开始（0 会被修正为 1）
 - size 范围为 [5, 100]（小于 5 修正为 5，大于 100 修正为 100）
+
+## 本地事务
+
+将同一 `*tx.Manager` 通过 `wire.Bind(new(tx.Transaction), new(*tx.Manager))` 注入业务用例，仓储和事件运行时继续使用该实例。[事务接入说明](tx/README.md)列出了各个入口的提交边界。
+
+## 语句错误映射
+
+仓储在需要特定业务结果的语句上显式调用[映射函数](error.go)。业务错误定义提供 `Wrap(error, ...Option) *Error` 或 `New(...Option) *Error` 方法，具体返回类型和选项类型由 Go 推断。gormx 不依赖业务错误包。
+
+```go
+// 详情必须存在。可选查询可以保留自己的缺行处理。
+return gormx.MapRecordNotFound(err, ierror.AppNotFound.Wrap)
+
+// 确认本次唯一约束冲突都对应同一业务含义后使用。
+return gormx.MapDuplicateKey(err, ierror.PolicyAlreadyExists.Wrap)
+
+// 带归属条件的更新必须命中至少一行。
+return gormx.CheckWrite(result, ierror.AppOwnerMismatch.New)
+```
+
+- `MapRecordNotFound` 识别包装过的 `gorm.ErrRecordNotFound`。`MapDuplicateKey` 兼容 `gorm.ErrDuplicatedKey`、PostgreSQL `23505` 和 MySQL `1062`。匹配时把原错误交给 `Wrap`，其他错误直接返回。
+- `CheckWrite` 优先返回 `result.Error`，仅在成功执行且 `RowsAffected == 0` 时调用 `New`。幂等删除、空列表和允许无变化的更新无需使用。
+- 事务入口返回的提交、回滚错误单独处理。遇到 `tx.ErrCommitUncertain` 时按原业务身份查证提交结果。
 
 ## 测试
 

@@ -2,6 +2,7 @@ package gormx
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -117,14 +118,16 @@ func NewPostgres(config *PostgresConfig) (*PostgresDB, error) {
 	if len(config.tables) != 0 && config.autoMigrate {
 		// AutoMigrate 会创建/修改表结构以匹配模型。
 		if err = db.AutoMigrate(config.tables...); err != nil {
+			_ = sqlDB.Close()
 			return nil, err
 		}
 	}
 
 	// 获取底层 *sql.DB 以配置连接池参数。
 	d, err := db.DB()
-	// 获取失败直接返回错误。
+	// 初始化失败时释放创建的连接池。
 	if err != nil {
+		_ = sqlDB.Close()
 		return nil, err
 	}
 
@@ -141,4 +144,23 @@ func NewPostgres(config *PostgresConfig) (*PostgresDB, error) {
 
 	// 返回封装后的 PostgresDB。
 	return &PostgresDB{DB: db}, nil
+}
+
+// NewPostgresWithCleanup 创建供 Wire 注入的数据库，并按需注册连接池指标。
+// 调用方在退出时执行返回的清理函数，先注销指标，再关闭连接池。
+func NewPostgresWithCleanup(config *PostgresConfig, poolName string, metrics bool) (*gorm.DB, func(), error) {
+	postgres, err := NewPostgres(config)
+	if err != nil {
+		return nil, nil, err
+	}
+	pool, err := postgres.DB.DB()
+	if err != nil {
+		return nil, nil, err
+	}
+	cleanup, err := poolCleanup(pool, poolName, metrics)
+	if err != nil {
+		_ = pool.Close()
+		return nil, nil, fmt.Errorf("register postgres pool metrics: %w", err)
+	}
+	return postgres.DB, cleanup, nil
 }

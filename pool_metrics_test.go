@@ -68,3 +68,41 @@ func TestRegisterPoolMetrics(t *testing.T) {
 		t.Fatal("pool metrics were still collected after unregister")
 	}
 }
+
+func TestPostgresCleanup(t *testing.T) {
+	if db, cleanup, err := NewPostgresWithCleanup(nil, "primary", true); err == nil || db != nil || cleanup != nil {
+		t.Fatal("unexpected handles after failed initialization")
+	}
+	for _, enabled := range []bool{false, true} {
+		reader := sdkmetric.NewManualReader()
+		provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+		defer provider.Shutdown(context.Background())
+		defer otel.SetMeterProvider(otel.GetMeterProvider())
+		otel.SetMeterProvider(provider)
+		pool, err := sql.Open("pgx", "host=unused dbname=test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cleanup, err := poolCleanup(pool, "primary", enabled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		collected := func() bool {
+			var out metricdata.ResourceMetrics
+			if err := reader.Collect(t.Context(), &out); err != nil {
+				t.Fatal(err)
+			}
+			return len(out.ScopeMetrics) > 0
+		}
+		if collected() != enabled {
+			t.Errorf("unexpected registration with metrics=%t", enabled)
+		}
+		cleanup()
+		if collected() {
+			t.Fatal("registration outlived the pool")
+		}
+		if err := pool.PingContext(t.Context()); err == nil || err.Error() != "sql: database is closed" {
+			t.Fatalf("pool still open: %v", err)
+		}
+	}
+}

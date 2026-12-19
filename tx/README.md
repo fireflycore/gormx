@@ -1,6 +1,6 @@
 # 本地事务与 AfterCommit
 
-`gormx/tx` 管理单个数据库的本地事务，不依赖事件库。组合根为根 `*gorm.DB` 创建 `Manager`，业务层依赖 `TxManager`，数据层通过 `DBProvider` 取句柄。
+`gormx/tx` 管理单个数据库的本地事务，不依赖事件库。组合根为根 `*gorm.DB` 创建 `Manager`，业务用例依赖 `tx.Transaction`，数据层通过 `DBProvider` 取句柄。
 
 事件消费、隔离结果回调与事务参与方接入使用完整的 `SavePointManage`。同一数据库的组合根复用应用 Manager，使业务、执行结果和待发回执共享根提交边界；执行尝试的领取、失败留痕可由接入层通过独立 `InRootTx` 持久化。每个根事务结束后再报告外部处理结果。
 
@@ -30,6 +30,21 @@ return manager.InTx(ctx, func(txCtx context.Context) error {
 ```
 
 示例中的 `db`、`ctx`、`id` 和 `wakeup` 由调用方提供；导入 `context` 与 `github.com/fireflycore/gormx/tx`。
+
+## 仓储接入
+
+同一连接池只需创建一次 `*tx.Manager`，通过 Wire 注入仓储、用例及事件运行时。普通读写和事件处理使用同一份事务上下文。业务用例需要编排多个仓储时，使用 `wire.Bind(new(tx.Transaction), new(*tx.Manager))` 将同一个实例绑定到业务接口。
+
+`tx.Transaction` 提供 `InTx`、`InRootTx`、`InRootTxWithOptions` 和 `RegisterAfterCommit`。业务层只传递上下文，无需接触 GORM 句柄。已有的 `TxManager` 与 `SavePointManage` 接口保持兼容。
+
+| 需求 | 入口 |
+| --- | --- |
+| 单次查询或写入 | `manager.WithContext(ctx).Where(...).Take(&row).Error`。跨库和过期上下文返回带原始错误的独立会话，不执行 SQL |
+| 单仓储多步操作 | `manager.Transaction(ctx, func(db *gorm.DB) error { ... })`。所有 SQL 使用回调传入的句柄。内部使用 `InTx`，已有事务时复用，不自动创建保存点 |
+| 跨仓储操作 | `manager.InTx(ctx, fn)`。把回调的 `txCtx` 传给每个仓储 |
+| 必须处于事务内的操作 | `manager.TxDB(ctx)`。先检查返回的错误，再加锁或写入 |
+
+`WithContext` 适配 GORM 链式语句。需要开启事务时直接使用 Manager 的事务入口，让上下文检查发生在 `Begin` 之前。需要局部回滚和撤销回调时显式使用 `InSavePoint`。
 
 ## 事务边界
 

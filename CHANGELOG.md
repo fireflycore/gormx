@@ -1,5 +1,12 @@
 # 更新记录
 
+## v1.1.3
+
+- 新增 `tx.Transaction`。Wire 可将同一个 `*tx.Manager` 直接注入业务用例、仓储和事件运行时。保留现有 `TxManager` 与 `SavePointManage` 接口。
+- 新增 `MapRecordNotFound`、`MapDuplicateKey` 和 `CheckWrite`。仓储选择业务错误，未匹配的错误原样返回。
+- `tx.Manager.WithContext` 支持 GORM 链式读写，`Transaction` 支持单仓储多步操作。两者与 `InTx` 复用同库事务，拒绝跨库或过期上下文。
+- 新增 `NewPostgresWithCleanup`，按需注册连接池指标，在退出时统一注销并关闭连接池。修复初始化期间自动迁移失败时的连接池泄漏。
+
 ## v1.1.2
 
 - MySQL 和 PostgreSQL 移除 `otelgorm`。SQL 操作统一由 GORM 日志入口处理，默认只输出日志。日志新增 `rows`。

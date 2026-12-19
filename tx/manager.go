@@ -11,8 +11,19 @@ import (
 	"gorm.io/gorm"
 )
 
-// TxManager 定义面向业务层的最小本地事务抽象。
-// 业务 UseCase 仅依赖本接口与 context.Context，不直接接触底层 *gorm.DB 或消息中间件。
+// Transaction 供业务用例编排跨仓储事务，不暴露数据库连接或保存点。
+type Transaction interface {
+	// InTx 开启或复用同库事务。
+	InTx(ctx context.Context, fn func(context.Context) error) error
+	// InRootTx 必须独占提交边界，已有事务时拒绝执行。
+	InRootTx(ctx context.Context, fn func(context.Context) error) error
+	// InRootTxWithOptions 为根事务指定隔离级别和只读选项。
+	InRootTxWithOptions(ctx context.Context, opts *sql.TxOptions, fn func(context.Context) error) error
+	// RegisterAfterCommit 仅在提交成功后执行回调，注册失败时返回错误。
+	RegisterAfterCommit(ctx context.Context, fn func(context.Context)) error
+}
+
+// TxManager 供只需要嵌套事务和简单提交回调的调用方使用。
 type TxManager interface {
 	// InTx 开启或复用同一 DB 实例的本地事务。
 	InTx(ctx context.Context, fn func(txCtx context.Context) error) error
@@ -82,6 +93,7 @@ type Manager struct {
 }
 
 var (
+	_ Transaction     = (*Manager)(nil)
 	_ TxManager       = (*Manager)(nil)
 	_ DBProvider      = (*Manager)(nil)
 	_ SavePointManage = (*Manager)(nil)
