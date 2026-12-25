@@ -13,7 +13,7 @@ type txContextKey struct{}
 
 // dbIdentityToken 在无法从 *gorm.DB 提取底层 *sql.DB（如特殊自定义 ConnPool）时提供唯一实例标识。
 // 必须占用实际内存，避免不同零大小对象的地址相同而绕过跨库校验。
-type dbIdentityToken struct{ marker byte }
+type dbIdentityToken [1]byte
 
 // dbIdentity 表示不可伪造的目标数据库实例标识。
 // 对于标准 GORM 实例，优先绑定底层 *sql.DB 连接池指针，不同数据库或独立连接池天然互斥。
@@ -162,8 +162,8 @@ func (u *unitOfWork) addAfterCommitHooks(expected dbIdentity, hooks []func(conte
 }
 
 // finish 废止当前 UoW 状态，切断后续通过过期 Context 复用事务句柄或注册钩子的路径，
-// 并返回用于最外层提交/回滚的物理事务句柄、rollback-only 状态与钩子快照。
-func (u *unitOfWork) finish() (*gorm.DB, bool, error, []func(context.Context)) {
+// 并返回物理事务句柄、只回滚标记、提交后钩子快照及首次回滚原因。
+func (u *unitOfWork) finish() (*gorm.DB, bool, []func(context.Context), error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 
@@ -176,7 +176,7 @@ func (u *unitOfWork) finish() (*gorm.DB, bool, error, []func(context.Context)) {
 	u.tx = nil
 	u.hooks = nil
 
-	return tx, rollbackOnly, rollbackErr, hooks
+	return tx, rollbackOnly, hooks, rollbackErr
 }
 
 func txOptionsEqual(outer, inner *sql.TxOptions) bool {

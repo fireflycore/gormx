@@ -48,7 +48,7 @@ func (m *Manager) InSavePoint(ctx context.Context, fn func(scopeCtx context.Cont
 	}()
 
 	fnErr := fn(scopeCtx)
-	_, rollbackOnly, rollbackReason, hooks := child.finish()
+	_, rollbackOnly, hooks, rollbackReason := child.finish()
 	completed = true
 	if fnErr == nil && rollbackOnly {
 		fnErr = ErrRollbackOnly

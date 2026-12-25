@@ -302,7 +302,7 @@ func (m *Manager) runRootTx(ctx context.Context, opts *sql.TxOptions, fn func(tx
 	panicked = false
 
 	// 回调返回后立即废止 UoW，禁止泄露到后台协程的 txCtx 在提交阶段或结束后复用。
-	tx, rollbackOnly, rollbackReason, registeredHooks := uow.finish()
+	tx, rollbackOnly, registeredHooks, rollbackReason := uow.finish()
 
 	if fnErr != nil {
 		if rbErr := tx.Rollback().Error; rbErr != nil && !errors.Is(rbErr, sql.ErrTxDone) {
