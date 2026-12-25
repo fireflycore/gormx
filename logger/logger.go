@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/log"
-	"go.opentelemetry.io/otel/log/global"
 	"go.opentelemetry.io/otel/trace"
 	loger "gorm.io/gorm/logger"
 )
@@ -315,7 +315,7 @@ func (l *logger) Trace(ctx context.Context, begin time.Time, fc func() (string, 
 
 // emitOTelOperationLog 将操作日志写入全局 OTel 日志管线，并沿用当前上下文的链路关联。
 func (l *logger) emitOTelOperationLog(ctx context.Context, level loger.LogLevel, logData *OperationLogger, end time.Time) {
-	otelLogger := global.Logger("gormx")
+	otelLogger := otel.Logger("gormx")
 
 	var record log.Record
 	record.SetTimestamp(end)

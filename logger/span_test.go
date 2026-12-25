@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/log/global"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
@@ -19,10 +19,10 @@ import (
 )
 
 func TestSQLSpanFollowsLogFilter(t *testing.T) {
-	previous := global.GetLoggerProvider()
-	t.Cleanup(func() { global.SetLoggerProvider(previous) })
+	previous := otel.GetLoggerProvider()
+	t.Cleanup(func() { otel.SetLoggerProvider(previous) })
 	logs := &captureLogger{}
-	global.SetLoggerProvider(captureProvider{logger: logs})
+	otel.SetLoggerProvider(captureProvider{logger: logs})
 	recorder := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
 	defer tp.Shutdown(context.Background())

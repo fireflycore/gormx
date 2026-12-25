@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/log"
 	"go.opentelemetry.io/otel/log/embedded"
-	"go.opentelemetry.io/otel/log/global"
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/metadata"
 	"gorm.io/driver/postgres"
@@ -44,11 +44,11 @@ func (p captureProvider) Logger(string, ...log.LoggerOption) log.Logger { return
 
 // TestInjectedIdentityOnlyAndActiveSpan 验证身份只来自读取器，链路取自当前 span，错误保留诊断文本。
 func TestInjectedIdentityOnlyAndActiveSpan(t *testing.T) {
-	previous := global.GetLoggerProvider()
+	previous := otel.GetLoggerProvider()
 	// 恢复全局提供器，避免本测试的捕获器影响后续用例。
-	t.Cleanup(func() { global.SetLoggerProvider(previous) })
+	t.Cleanup(func() { otel.SetLoggerProvider(previous) })
 	capture := &captureLogger{}
-	global.SetLoggerProvider(captureProvider{logger: capture})
+	otel.SetLoggerProvider(captureProvider{logger: capture})
 	// 同时伪造新旧身份头和 session；没有可信读取器时仍不得建立日志身份。
 	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-firefly-user-id", "forged", "user-id", "forged", "x-firefly-session", "secret"))
 	span := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}})
@@ -149,10 +149,10 @@ func TestConsoleTracePreservesErrorDetails(t *testing.T) {
 
 // TestGORMFiltersBoundParameters 验证真实 GORM 日志调用链不会展开绑定参数，而非仅直接调用过滤器。
 func TestGORMFiltersBoundParameters(t *testing.T) {
-	previous := global.GetLoggerProvider()
-	t.Cleanup(func() { global.SetLoggerProvider(previous) })
+	previous := otel.GetLoggerProvider()
+	t.Cleanup(func() { otel.SetLoggerProvider(previous) })
 	capture := &captureLogger{}
-	global.SetLoggerProvider(captureProvider{logger: capture})
+	otel.SetLoggerProvider(captureProvider{logger: capture})
 	// DryRun 执行 GORM 的 Trace/ParamsFilter 路径；关闭自动探活，不连接真实数据库。
 	db, err := gorm.Open(postgres.New(postgres.Config{DSN: "host=unused user=test dbname=test"}), &gorm.Config{
 		DisableAutomaticPing: true, DryRun: true,

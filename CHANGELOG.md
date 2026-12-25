@@ -1,5 +1,11 @@
 # 更新记录
 
+## v1.1.4
+
+- SQL 操作日志改用 `otel.Logger` 获取全局日志记录器，保留请求链路关联、来源过滤和慢 SQL 处理规则。
+- 升级至 GORM v1.31.2、PostgreSQL 驱动 v1.6.3、pgx v5.14.0、MySQL 驱动 github.com/go-sql-driver/mysql v1.11.0、OpenTelemetry v1.47.0 和 go-utils v0.3.11。
+- 更新共享事务管理器的显式注入示例。GORM 的 `Raw(...).Scan(...)` 仍可能在进入日志记录器前展开绑定参数，涉及敏感信息时请核对实际日志。
+
 ## v1.1.3
 
 - 新增 `tx.Transaction`。Wire 可将同一个 `*tx.Manager` 直接注入业务用例、仓储和事件运行时。保留现有 `TxManager` 与 `SavePointManage` 接口。

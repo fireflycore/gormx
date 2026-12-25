@@ -190,7 +190,7 @@ defer reg.Unregister()
 
 - 身份只来自 `WithLogIdentityReader` 显式注入的读取器。未接入时身份为空，gormx 不读取 gRPC metadata 或 token。
 - 读取器返回 `logger.LogIdentity`，包含 `UserId`、`AppId`、`TenantId`、`ServiceAppId`、`ServiceInstanceId`。消费方可适配框架的 `service.TrustedLogIdentity(ctx)`。
-- 自定义 logger 的 `ParamsFilter` 保留 SQL 占位符。GORM v1.31.1 的 `Raw(...).Scan(...)` 会先使用内部记录器，传给 logger 的 SQL 可能已展开绑定值。SQL 字面量和驱动错误也会按原文记录。处理敏感信息时请先核对实际日志内容。
+- 自定义 logger 的 `ParamsFilter` 保留 SQL 占位符。GORM v1.31.2 的 `Raw(...).Scan(...)` 会先使用内部记录器，传给 logger 的 SQL 可能已展开绑定值。SQL 字面量和驱动错误也会按原文记录。处理敏感信息时请先核对实际日志内容。
 
 ## 模型基类
 

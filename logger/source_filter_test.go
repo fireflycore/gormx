@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"go.opentelemetry.io/otel/log/global"
+	"go.opentelemetry.io/otel"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -45,10 +45,10 @@ func TestSourceFileMatching(t *testing.T) {
 
 // TestSourceFilterPreservesSlowAndErrorInBothOutputs 验证过滤规则不会掩盖两类诊断输出。
 func TestSourceFilterPreservesSlowAndErrorInBothOutputs(t *testing.T) {
-	previous := global.GetLoggerProvider()
-	t.Cleanup(func() { global.SetLoggerProvider(previous) })
+	previous := otel.GetLoggerProvider()
+	t.Cleanup(func() { otel.SetLoggerProvider(previous) })
 	capture := &captureLogger{}
-	global.SetLoggerProvider(captureProvider{logger: capture})
+	otel.SetLoggerProvider(captureProvider{logger: capture})
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -90,10 +90,10 @@ func TestSourceFilterPreservesSlowAndErrorInBothOutputs(t *testing.T) {
 // TestSourceFilterThroughGORMAndUnfilteredCaller 验证实际 GORM 调用链按直接文件过滤。
 // 不同文件的普通 SQL 仍须输出，且绑定参数不得泄漏。
 func TestSourceFilterThroughGORMAndUnfilteredCaller(t *testing.T) {
-	previous := global.GetLoggerProvider()
-	t.Cleanup(func() { global.SetLoggerProvider(previous) })
+	previous := otel.GetLoggerProvider()
+	t.Cleanup(func() { otel.SetLoggerProvider(previous) })
 	capture := &captureLogger{}
-	global.SetLoggerProvider(captureProvider{logger: capture})
+	otel.SetLoggerProvider(captureProvider{logger: capture})
 	db, err := gorm.Open(postgres.New(postgres.Config{DSN: "host=unused user=test dbname=test"}), &gorm.Config{
 		DisableAutomaticPing: true, DryRun: true,
 		Logger: NewLogger(Config{Config: gormlogger.Config{LogLevel: gormlogger.Info}, IgnoreFiles: []string{"logger/source_filter_test.go"}}, nil),
